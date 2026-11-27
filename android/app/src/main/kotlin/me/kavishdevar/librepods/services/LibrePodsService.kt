@@ -840,6 +840,31 @@ class LibrePodsService: Service() {
                     )
                 }
                 "me.kavishdevar.librepods.debug.HIRES_STOP" -> hiResMicProbe.stop()
+                "me.kavishdevar.librepods.debug.AACP_CONTROL",
+                "me.kavishdevar.librepods.debug.DUMP_STATE" -> {
+                    val device = devices.value.values.filterIsInstance<AppleDevice>()
+                        .firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
+                    if (device == null) {
+                        Log.w("HiResMicProbe", "no connected AirPods")
+                        return
+                    }
+                    if (intent.action!!.endsWith("AACP_CONTROL")) {
+                        val id = intent.getIntExtra("id", -1)
+                        val value = intent.getIntExtra("value", -1)
+                        if (id < 0 || value < 0) return
+                        val sent = device.aacp.sendControlCommand(id.toByte(), value)
+                        Log.i("HiResMicProbe", "control 0x${"%02X".format(id)} = $value sent=$sent")
+                    } else {
+                        val st = device.state.value
+                        val wanted = listOf(0x01, 0x0D, 0x28)
+                        st.controlStates.forEach { (k, v) ->
+                            if (k.value.toInt() in wanted) {
+                                Log.i("HiResMicProbe", "state ${k.name} (0x${"%02X".format(k.value)}) = ${v.joinToString(" ") { "%02X".format(it) }}")
+                            }
+                        }
+                        Log.i("HiResMicProbe", "state components = ${st.componentState}")
+                    }
+                }
                 "me.kavishdevar.librepods.debug.INJECT_TONE" ->
                     hiResMicProbe.injectToneSelfTest(intent.getIntExtra("seconds", 6))
             }
@@ -851,6 +876,8 @@ class LibrePodsService: Service() {
             addAction("me.kavishdevar.librepods.debug.HIRES_START")
             addAction("me.kavishdevar.librepods.debug.HIRES_STOP")
             addAction("me.kavishdevar.librepods.debug.INJECT_TONE")
+            addAction("me.kavishdevar.librepods.debug.AACP_CONTROL")
+            addAction("me.kavishdevar.librepods.debug.DUMP_STATE")
         }
         // Only senders holding DUMP (adb shell / root) can trigger these.
         registerReceiver(hiResDebugReceiver, filter, "android.permission.DUMP", null, RECEIVER_EXPORTED)
