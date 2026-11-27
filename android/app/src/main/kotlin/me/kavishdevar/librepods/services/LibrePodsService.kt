@@ -836,7 +836,8 @@ class LibrePodsService: Service() {
                         inject = intent.getBooleanExtra("inject", false),
                         injectRate = intent.getIntExtra("injectRate", 64_000),
                         ascRate = intent.getIntExtra("ascRate", 64_000),
-                        gainDb = intent.getIntExtra("gainDb", 0).toDouble()
+                        gainDb = intent.getIntExtra("gainDb", 0).toDouble(),
+                        useAgc = intent.getBooleanExtra("agc", true)
                     )
                 }
                 "me.kavishdevar.librepods.debug.HIRES_STOP" -> hiResMicProbe.stop()
