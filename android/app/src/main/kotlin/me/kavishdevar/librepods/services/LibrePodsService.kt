@@ -54,6 +54,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -366,6 +369,7 @@ class LibrePodsService: Service() {
 
         registerBluetoothReceivers()
         registerHiResDebugReceiver()
+        observeHiResMic()
 
         registerAudioProfileProxies()
 
@@ -480,6 +484,7 @@ class LibrePodsService: Service() {
         }
         runCatching { unregisterReceiver(hiResDebugReceiver) }
         hiResMicProbe.stop()
+        hiResMic.release()
         pendingAudioReleaseChecks.values.forEach { it.cancel() }
         pendingAudioReleaseChecks.clear()
         pendingA2dpReceivers.keys.toList().forEach { cancelPendingA2dpReceiver(it) }
@@ -820,6 +825,29 @@ class LibrePodsService: Service() {
 
     // --- Research: hi-res mic probe (branch research/hires-mic) -------------------------
     private val hiResMicProbe by lazy { HiResMicProbe(this) }
+    private val hiResMic by lazy { HiResMicManager(this) }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun observeHiResMic() {
+        serviceCoroutineScope.launch {
+            devices.flatMapLatest { map ->
+                val apples = map.values.filterIsInstance<AppleDevice>()
+                if (apples.isEmpty()) {
+                    flowOf<Pair<AppleDevice?, Boolean>>(null to false)
+                } else {
+                    combine(apples.map { d ->
+                        combine(d.connectionState, d.state) { cs, st ->
+                            Triple(d, cs == ConnectionState.CONNECTED,
+                                st.componentState.any { it.status == me.kavishdevar.librepods.core.devices.ComponentStatus.IN_EAR })
+                        }
+                    }) { arr ->
+                        val c = arr.firstOrNull { it.second }
+                        (c?.first) to (c?.third == true)
+                    }
+                }
+            }.distinctUntilChanged().collect { (d, worn) -> hiResMic.update(d, worn) }
+        }
+    }
 
     private val hiResDebugReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -841,6 +869,9 @@ class LibrePodsService: Service() {
                     )
                 }
                 "me.kavishdevar.librepods.debug.HIRES_STOP" -> hiResMicProbe.stop()
+                "me.kavishdevar.librepods.debug.HIRES_ENABLE" ->
+                    getSharedPreferences(HiResMicManager.PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(HiResMicManager.KEY_ENABLED, intent.getBooleanExtra("enabled", false)).apply()
                 "me.kavishdevar.librepods.debug.AACP_CONTROL",
                 "me.kavishdevar.librepods.debug.DUMP_STATE" -> {
                     val device = devices.value.values.filterIsInstance<AppleDevice>()
@@ -879,6 +910,7 @@ class LibrePodsService: Service() {
             addAction("me.kavishdevar.librepods.debug.INJECT_TONE")
             addAction("me.kavishdevar.librepods.debug.AACP_CONTROL")
             addAction("me.kavishdevar.librepods.debug.DUMP_STATE")
+            addAction("me.kavishdevar.librepods.debug.HIRES_ENABLE")
         }
         // Only senders holding DUMP (adb shell / root) can trigger these.
         registerReceiver(hiResDebugReceiver, filter, "android.permission.DUMP", null, RECEIVER_EXPORTED)

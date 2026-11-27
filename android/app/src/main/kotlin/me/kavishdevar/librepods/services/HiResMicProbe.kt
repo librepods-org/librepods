@@ -303,7 +303,7 @@ class HiResMicProbe(private val context: Context) {
 }
 
 /** Per-second input level: RMS and peak in dBFS of the raw decoded stream. */
-private class LevelMeter {
+internal class LevelMeter {
     private var sum = 0.0
     private var n = 0L
     private var peak = 0
@@ -329,7 +329,7 @@ private class LevelMeter {
  * input is below the gate (no pumping up of the noise floor), ramps linearly within a block,
  * and a soft knee above -2 dBFS keeps peaks from clipping.
  */
-private class Agc {
+internal class Agc {
     companion object {
         const val TARGET_DB = -24.0
         const val MAX_GAIN_DB = 30.0

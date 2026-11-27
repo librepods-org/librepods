@@ -1,0 +1,356 @@
+package me.kavishdevar.librepods.services
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
+import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.core.devices.AppleDevice
+import java.nio.ByteBuffer
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/**
+ * Research (branch research/hires-mic): AirPods hi-res mic as the system microphone.
+ *
+ * Armed (dynamic AudioPolicy that hands every MIC-type recorder our injected audio) only while
+ * the feature is enabled, the AirPods are connected and at least one bud is in an ear; otherwise
+ * apps get the phone's own mic.
+ *
+ * The injector's remote-submix input only exists while the injector AudioTrack is playing: after
+ * ~0.5 s without data AudioFlinger drops the track for underrun, APM calls stopOutput() and marks
+ * AUDIO_DEVICE_IN_REMOTE_SUBMIX unavailable, so recorders fall back to the built-in mic (seen on
+ * device 2026-11-27 22:27). Keeping the track fed all the time would hold an audio wakelock, so the
+ * track stays idle while armed. When any MIC-type recorder starts (AudioRecordingCallback), we start
+ * the AACP 0x58 stream and feed the track (silence until AUs arrive); APM then re-routes active
+ * recorders to the now-available submix. The stream keeps running for [LINGER_MS] after the last
+ * recorder stops, because every STOP is followed by an A2DP reset.
+ */
+class HiResMicManager(private val context: Context) {
+    companion object {
+        private const val TAG = "HiResMic"
+        const val PREFS = "hires_mic"
+        const val KEY_ENABLED = "enabled"
+        private const val SAMPLE_RATE = 64_000
+        private const val LINGER_MS = 60_000L
+        private const val STALL_MS = 2_000L
+        private const val MAX_RESTARTS = 3
+        private val ELD_ASC = byteArrayOf(0xF8.toByte(), 0xE6.toByte(), 0x30, 0x00)
+        private const val RULE_MATCH_ATTRIBUTE_CAPTURE_PRESET = 2
+        private const val ROUTE_FLAG_LOOP_BACK = 2
+        private val PRESETS = setOf(
+            MediaRecorder.AudioSource.DEFAULT, MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.CAMCORDER, MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.UNPROCESSED
+        )
+        private const val SILENCE_STEP_MS = 10L
+    }
+
+    private val am = context.getSystemService(AudioManager::class.java)
+    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val main = Handler(Looper.getMainLooper())
+
+    // Inputs
+    private var device: AppleDevice? = null
+    private var worn = false
+    private var enabled = prefs.getBoolean(KEY_ENABLED, false)
+
+    // Armed state
+    private var policy: Any? = null
+    private var track: AudioTrack? = null
+    private var callbackRegistered = false
+
+    // Stream state
+    private var streaming = false
+    private var stopJob: Job? = null
+    private var collectJob: Job? = null
+    private var worker: Thread? = null
+    @Volatile private var workerRunning = false
+    @Volatile private var lastAuAt = 0L
+    private var restarts = 0
+    private val queue = LinkedBlockingQueue<ByteArray>(1024)
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+        if (key == KEY_ENABLED) {
+            enabled = p.getBoolean(KEY_ENABLED, false)
+            Log.i(TAG, "enabled=$enabled")
+            reconcile()
+        }
+    }
+
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+            onRecorders(configs)
+        }
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+    }
+
+    fun release() {
+        prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        synchronized(this) { disarm("service destroyed") }
+    }
+
+    /** Called whenever the connected AirPods or their ear state change (null = none connected). */
+    @Synchronized
+    fun update(device: AppleDevice?, worn: Boolean) {
+        if (device === this.device && worn == this.worn) return
+        if (device !== this.device && streaming) stopStream("device changed", sendStop = false)
+        if (worn != this.worn) restarts = 0
+        this.device = device
+        this.worn = worn
+        Log.i(TAG, "update: connected=${device != null} worn=$worn enabled=$enabled")
+        reconcile()
+    }
+
+    @Synchronized
+    private fun reconcile() {
+        val shouldArm = enabled && device != null && worn
+        if (shouldArm && policy == null) arm()
+        if (!shouldArm && policy != null) disarm(if (!enabled) "disabled" else if (device == null) "disconnected" else "not worn")
+        if (policy != null) onRecorders(am.activeRecordingConfigurations)
+    }
+
+    // --- Arming: route MIC-type recorders to our remote submix --------------------------------
+
+    private fun arm() {
+        try {
+            val ruleCls = Class.forName("android.media.audiopolicy.AudioMixingRule")
+            val ruleBuilderCls = Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder")
+            val mixCls = Class.forName("android.media.audiopolicy.AudioMix")
+            val mixBuilderCls = Class.forName("android.media.audiopolicy.AudioMix\$Builder")
+            val policyCls = Class.forName("android.media.audiopolicy.AudioPolicy")
+            val policyBuilderCls = Class.forName("android.media.audiopolicy.AudioPolicy\$Builder")
+            val setCapturePreset = AudioAttributes.Builder::class.java.getMethod("setCapturePreset", Int::class.javaPrimitiveType)
+
+            val rb = ruleBuilderCls.getConstructor().newInstance()
+            val addMixRule = ruleBuilderCls.getMethod("addMixRule", Int::class.javaPrimitiveType, Any::class.java)
+            for (preset in intArrayOf(
+                MediaRecorder.AudioSource.DEFAULT, MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.CAMCORDER, MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.UNPROCESSED
+            )) {
+                val ab = AudioAttributes.Builder()
+                setCapturePreset.invoke(ab, preset)
+                addMixRule.invoke(rb, RULE_MATCH_ATTRIBUTE_CAPTURE_PRESET, ab.build())
+            }
+            val rule = ruleBuilderCls.getMethod("build").invoke(rb)
+            val format = AudioFormat.Builder()
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .build()
+            val mb = mixBuilderCls.getConstructor(ruleCls).newInstance(rule)
+            mixBuilderCls.getMethod("setFormat", AudioFormat::class.java).invoke(mb, format)
+            mixBuilderCls.getMethod("setRouteFlags", Int::class.javaPrimitiveType).invoke(mb, ROUTE_FLAG_LOOP_BACK)
+            val mix = mixBuilderCls.getMethod("build").invoke(mb)
+            val pb = policyBuilderCls.getConstructor(Context::class.java).newInstance(context)
+            policyBuilderCls.getMethod("addMix", mixCls).invoke(pb, mix)
+            val p = policyBuilderCls.getMethod("build").invoke(pb)
+            val res = AudioManager::class.java.getMethod("registerAudioPolicy", policyCls).invoke(am, p) as Int
+            if (res != 0) {
+                Log.e(TAG, "registerAudioPolicy failed: $res")
+                return
+            }
+            policy = p
+            track = policyCls.getMethod("createAudioTrackSource", mixCls).invoke(p, mix) as AudioTrack?
+            if (!callbackRegistered) {
+                am.registerAudioRecordingCallback(recordingCallback, main)
+                callbackRegistered = true
+            }
+            restarts = 0
+            Log.i(TAG, "armed: MIC-type recorders now get the AirPods mic (track=${track != null})")
+        } catch (t: Throwable) {
+            Log.e(TAG, "arm failed", t)
+        }
+    }
+
+    private fun disarm(reason: String) {
+        if (streaming) stopStream(reason, sendStop = device != null)
+        if (callbackRegistered) {
+            runCatching { am.unregisterAudioRecordingCallback(recordingCallback) }
+            callbackRegistered = false
+        }
+        runCatching { track?.stop(); track?.release() }
+        track = null
+        val p = policy ?: return
+        runCatching {
+            AudioManager::class.java.getMethod("unregisterAudioPolicy", Class.forName("android.media.audiopolicy.AudioPolicy"))
+                .invoke(am, p)
+        }.onFailure { Log.e(TAG, "unregister failed", it) }
+        policy = null
+        Log.i(TAG, "disarmed ($reason): apps use the phone mic again")
+    }
+
+    // --- Recorders: start on demand, linger before STOP -------------------------------------
+
+    private fun onRecorders(configs: List<AudioRecordingConfiguration>) {
+        synchronized(this) {
+            if (policy == null) return
+            val ours = configs.filter { it.clientAudioSource in PRESETS }
+            val desc = ours.map { "src${it.clientAudioSource}@${deviceName(it.audioDevice)}" }
+            if (ours.isNotEmpty()) {
+                stopJob?.cancel(); stopJob = null
+                if (!streaming) {
+                    Log.i(TAG, "recorder(s) started: $desc; starting stream")
+                    startStream()
+                } else {
+                    Log.i(TAG, "recorders: $desc")
+                }
+            } else if (streaming && stopJob == null) {
+                Log.i(TAG, "no recorders left; stopping stream in ${LINGER_MS / 1000}s unless one comes back")
+                stopJob = scope.launch {
+                    delay(LINGER_MS)
+                    synchronized(this@HiResMicManager) {
+                        stopJob = null
+                        if (streaming) stopStream("idle ${LINGER_MS / 1000}s", sendStop = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun recordersActive(): Boolean =
+        am.activeRecordingConfigurations.any { it.clientAudioSource in PRESETS }
+
+    private fun deviceName(d: AudioDeviceInfo?): String = when (d?.type) {
+        null -> "none"
+        AudioDeviceInfo.TYPE_REMOTE_SUBMIX -> "airpods-submix"
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "phone-mic"
+        else -> "type${d.type}"
+    }
+
+    // --- Stream -------------------------------------------------------------------------------
+
+    private fun startStream() {
+        val d = device ?: return
+        queue.clear()
+        lastAuAt = System.currentTimeMillis()
+        collectJob = scope.launch {
+            d.microphoneFrames.collect { frame ->
+                lastAuAt = System.currentTimeMillis()
+                if (!queue.offer(frame.accessUnit)) Log.w(TAG, "queue full, dropping AU")
+            }
+        }
+        workerRunning = true
+        runCatching { track?.play() }
+        worker = Thread({ decodeLoop() }, "HiResMic").also { it.start() }
+        streaming = true
+        val sent = d.requestMicrophoneStream()
+        Log.i(TAG, "stream START sent=$sent")
+    }
+
+    private fun stopStream(reason: String, sendStop: Boolean) {
+        stopJob?.cancel(); stopJob = null
+        if (sendStop) {
+            runCatching { device?.endMicrophoneStream() }
+                .onFailure { Log.w(TAG, "STOP failed", it) }
+        }
+        collectJob?.cancel(); collectJob = null
+        workerRunning = false
+        worker?.join(1000); worker = null
+        runCatching { track?.pause(); track?.flush() }
+        streaming = false
+        Log.i(TAG, "stream STOP ($reason, sent=$sendStop)")
+    }
+
+    private fun decodeLoop() {
+        var codec: MediaCodec? = null
+        val agc = Agc()
+        val meter = LevelMeter()
+        try {
+            val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectELD)
+                setByteBuffer("csd-0", ByteBuffer.wrap(ELD_ASC))
+                setInteger(MediaFormat.KEY_IS_ADTS, 0)
+            }
+            codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            codec.configure(fmt, null, null, 0)
+            codec.start()
+            val info = MediaCodec.BufferInfo()
+            var pts = 0L
+            var lastLog = System.currentTimeMillis()
+            var aus = 0
+            var lastWriteAt = System.currentTimeMillis()
+            val silence = ByteArray((SAMPLE_RATE / 1000 * 40 * 2).toInt())
+            while (workerRunning) {
+                val au = queue.poll(SILENCE_STEP_MS, TimeUnit.MILLISECONDS)
+                if (au != null) {
+                    val i = codec.dequeueInputBuffer(20_000)
+                    if (i >= 0) {
+                        codec.getInputBuffer(i)!!.apply { clear(); put(au) }
+                        codec.queueInputBuffer(i, 0, au.size, pts, 0)
+                        pts += 7_500
+                        aus++
+                    }
+                }
+                while (true) {
+                    val o = codec.dequeueOutputBuffer(info, 0)
+                    if (o < 0) break
+                    val buf = codec.getOutputBuffer(o)!!
+                    val pcm = ByteArray(info.size)
+                    buf.position(info.offset); buf.get(pcm)
+                    codec.releaseOutputBuffer(o, false)
+                    meter.add(pcm)
+                    agc.process(pcm)
+                    track?.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING)
+                    lastWriteAt = System.currentTimeMillis()
+                }
+                val now = System.currentTimeMillis()
+                // Keep the injector track (and so the submix input device) alive until AUs flow.
+                if (now - lastWriteAt >= SILENCE_STEP_MS) {
+                    val ms = (now - lastWriteAt).coerceAtMost(40L)
+                    track?.write(silence, 0, (ms * SAMPLE_RATE / 1000 * 2).toInt(), AudioTrack.WRITE_NON_BLOCKING)
+                    lastWriteAt = now
+                }
+                if (now - lastLog >= 1000) {
+                    Log.i(TAG, "level: ${meter.report()} agcGain=${"%.1f".format(agc.gainDb)} dB aus=$aus")
+                    aus = 0
+                    lastLog = now
+                }
+                if (now - lastAuAt > STALL_MS) {
+                    lastAuAt = now
+                    scope.launch { onStall() }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "decode loop failed", t)
+        } finally {
+            runCatching { codec?.stop(); codec?.release() }
+        }
+    }
+
+    private fun onStall() {
+        synchronized(this) {
+            if (!streaming || !worn || device == null) return
+            if (restarts >= MAX_RESTARTS) {
+                Log.w(TAG, "no audio from the AirPods; giving up after $restarts restarts until the ear state changes")
+                return
+            }
+            if (!recordersActive()) return
+            restarts++
+            Log.w(TAG, "no audio for ${STALL_MS}ms; restarting stream ($restarts/$MAX_RESTARTS)")
+            stopStream("stall", sendStop = true)
+            startStream()
+        }
+    }
+}
