@@ -38,8 +38,10 @@ import java.util.concurrent.TimeUnit
  * AUDIO_DEVICE_IN_REMOTE_SUBMIX unavailable, so recorders fall back to the built-in mic (seen on
  * device 2026-11-27 22:27). Keeping the track fed all the time would hold an audio wakelock, so the
  * track stays idle while armed. When any MIC-type recorder starts (AudioRecordingCallback), we start
- * the AACP 0x58 stream and feed the track (silence until AUs arrive); APM then re-routes active
- * recorders to the now-available submix. The stream keeps running for [LINGER_MS] after the last
+ * the AACP 0x58 stream but only start the track once the first AirPods audio is decoded (~1 s):
+ * until then the recorder keeps the phone mic instead of getting silence, and if the AirPods never
+ * deliver it simply stays there. APM then re-routes active recorders to the now-available submix;
+ * after that, gaps are filled with silence so the submix input doesn't disappear mid-recording. The stream keeps running for [LINGER_MS] after the last
  * recorder stops, because every STOP is followed by an A2DP reset.
  */
 class HiResMicManager(private val context: Context) {
@@ -252,7 +254,6 @@ class HiResMicManager(private val context: Context) {
             }
         }
         workerRunning = true
-        runCatching { track?.play() }
         worker = Thread({ decodeLoop() }, "HiResMic").also { it.start() }
         streaming = true
         val sent = d.requestMicrophoneStream()
@@ -291,6 +292,8 @@ class HiResMicManager(private val context: Context) {
             var lastLog = System.currentTimeMillis()
             var aus = 0
             var lastWriteAt = System.currentTimeMillis()
+            val startedAt = lastWriteAt
+            var injecting = false
             val silence = ByteArray((SAMPLE_RATE / 1000 * 40 * 2).toInt())
             while (workerRunning) {
                 val au = queue.poll(SILENCE_STEP_MS, TimeUnit.MILLISECONDS)
@@ -312,12 +315,17 @@ class HiResMicManager(private val context: Context) {
                     codec.releaseOutputBuffer(o, false)
                     meter.add(pcm)
                     agc.process(pcm)
+                    if (!injecting) {
+                        runCatching { track?.play() }
+                        injecting = true
+                        Log.i(TAG, "first AirPods audio after ${System.currentTimeMillis() - startedAt} ms; recorders move to the AirPods mic")
+                    }
                     track?.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING)
                     lastWriteAt = System.currentTimeMillis()
                 }
                 val now = System.currentTimeMillis()
                 // Keep the injector track (and so the submix input device) alive until AUs flow.
-                if (now - lastWriteAt >= SILENCE_STEP_MS) {
+                if (injecting && now - lastWriteAt >= SILENCE_STEP_MS) {
                     val ms = (now - lastWriteAt).coerceAtMost(40L)
                     track?.write(silence, 0, (ms * SAMPLE_RATE / 1000 * 2).toInt(), AudioTrack.WRITE_NON_BLOCKING)
                     lastWriteAt = now
