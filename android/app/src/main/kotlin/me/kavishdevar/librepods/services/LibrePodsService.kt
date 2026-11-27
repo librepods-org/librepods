@@ -365,6 +365,7 @@ class LibrePodsService: Service() {
         observeAppSettings()
 
         registerBluetoothReceivers()
+        registerHiResDebugReceiver()
 
         registerAudioProfileProxies()
 
@@ -477,6 +478,8 @@ class LibrePodsService: Service() {
         if (instance === this) {
             instance = null
         }
+        runCatching { unregisterReceiver(hiResDebugReceiver) }
+        hiResMicProbe.stop()
         pendingAudioReleaseChecks.values.forEach { it.cancel() }
         pendingAudioReleaseChecks.clear()
         pendingA2dpReceivers.keys.toList().forEach { cancelPendingA2dpReceiver(it) }
@@ -813,6 +816,44 @@ class LibrePodsService: Service() {
         } catch (e: Exception) {
             Log.w(TAG, "setActiveDevice(ACTIVE_DEVICE_AUDIO) failed", e)
         }
+    }
+
+    // --- Research: hi-res mic probe (branch research/hires-mic) -------------------------
+    private val hiResMicProbe by lazy { HiResMicProbe(this) }
+
+    private val hiResDebugReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                "me.kavishdevar.librepods.debug.HIRES_START" -> {
+                    val device = devices.value.values.filterIsInstance<AppleDevice>()
+                        .firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
+                    if (device == null) {
+                        Log.w("HiResMicProbe", "no connected AirPods")
+                        return
+                    }
+                    hiResMicProbe.start(
+                        device,
+                        inject = intent.getBooleanExtra("inject", false),
+                        injectRate = intent.getIntExtra("injectRate", 64_000),
+                        ascRate = intent.getIntExtra("ascRate", 64_000),
+                        gainDb = intent.getIntExtra("gainDb", 0).toDouble()
+                    )
+                }
+                "me.kavishdevar.librepods.debug.HIRES_STOP" -> hiResMicProbe.stop()
+                "me.kavishdevar.librepods.debug.INJECT_TONE" ->
+                    hiResMicProbe.injectToneSelfTest(intent.getIntExtra("seconds", 6))
+            }
+        }
+    }
+
+    private fun registerHiResDebugReceiver() {
+        val filter = IntentFilter().apply {
+            addAction("me.kavishdevar.librepods.debug.HIRES_START")
+            addAction("me.kavishdevar.librepods.debug.HIRES_STOP")
+            addAction("me.kavishdevar.librepods.debug.INJECT_TONE")
+        }
+        // Only senders holding DUMP (adb shell / root) can trigger these.
+        registerReceiver(hiResDebugReceiver, filter, "android.permission.DUMP", null, RECEIVER_EXPORTED)
     }
 
     private fun restoreYieldedAudioDevice() {
