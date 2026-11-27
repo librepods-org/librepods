@@ -61,7 +61,11 @@ class HiResMicManager(private val context: Context) {
             MediaRecorder.AudioSource.CAMCORDER, MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.UNPROCESSED
         )
-        private const val SILENCE_STEP_MS = 10L
+        private const val POLL_MS = 10L
+        // Only pad real outages. AUs arrive in bursts, so padding short gaps chops speech
+        // ("robotic" voice, 28 dropouts/s in Standard recording 16). AudioFlinger drops an
+        // underrunning track after ~500 ms, so padding after 150 ms is early enough.
+        private const val GAP_FILL_MS = 150L
     }
 
     private val am = context.getSystemService(AudioManager::class.java)
@@ -294,9 +298,9 @@ class HiResMicManager(private val context: Context) {
             var lastWriteAt = System.currentTimeMillis()
             val startedAt = lastWriteAt
             var injecting = false
-            val silence = ByteArray((SAMPLE_RATE / 1000 * 40 * 2).toInt())
+            val silence = ByteArray((SAMPLE_RATE / 1000 * 100 * 2).toInt())
             while (workerRunning) {
-                val au = queue.poll(SILENCE_STEP_MS, TimeUnit.MILLISECONDS)
+                val au = queue.poll(POLL_MS, TimeUnit.MILLISECONDS)
                 if (au != null) {
                     val i = codec.dequeueInputBuffer(20_000)
                     if (i >= 0) {
@@ -324,9 +328,9 @@ class HiResMicManager(private val context: Context) {
                     lastWriteAt = System.currentTimeMillis()
                 }
                 val now = System.currentTimeMillis()
-                // Keep the injector track (and so the submix input device) alive until AUs flow.
-                if (injecting && now - lastWriteAt >= SILENCE_STEP_MS) {
-                    val ms = (now - lastWriteAt).coerceAtMost(40L)
+                // Keep the injector track (and so the submix input device) alive through real outages.
+                if (injecting && now - lastWriteAt >= GAP_FILL_MS) {
+                    val ms = (now - lastWriteAt).coerceAtMost(100L)
                     track?.write(silence, 0, (ms * SAMPLE_RATE / 1000 * 2).toInt(), AudioTrack.WRITE_NON_BLOCKING)
                     lastWriteAt = now
                 }
