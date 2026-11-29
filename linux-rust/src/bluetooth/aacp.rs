@@ -350,8 +350,6 @@ pub struct AACPManagerState {
     event_tx: Option<mpsc::UnboundedSender<AACPEvent>>,
     pub devices: HashMap<String, DeviceData>,
     pub airpods_mac: Option<Address>,
-    /// When set, recv_thread forwards raw 0x58 audio SDUs here (hi-res mic).
-    pub audio_tx: Option<mpsc::Sender<Vec<u8>>>,
 }
 
 impl AACPManagerState {
@@ -375,7 +373,6 @@ impl AACPManagerState {
             event_tx: None,
             devices,
             airpods_mac: None,
-            audio_tx: None,
         }
     }
 }
@@ -402,6 +399,11 @@ pub struct AACPManager {
     /// The user changed conversation awareness while a capture had it
     /// overridden; the capture then must not restore its saved value.
     convo_user_changed: Arc<AtomicBool>,
+    /// When set, recv_thread forwards raw 0x58 audio SDUs here (hi-res mic).
+    /// Not in `state`: that async lock is shared with the UI and every control
+    /// packet, and taking it per audio SDU (~130 a second) let a busy lock
+    /// holder delay the audio path.
+    audio_tx: Arc<std::sync::Mutex<Option<mpsc::Sender<Vec<u8>>>>>,
 }
 
 impl AACPManager {
@@ -419,6 +421,7 @@ impl AACPManager {
             connected: Arc::new(watch::channel(false).0),
             ear_generation: Arc::new(AtomicU64::new(0)),
             convo_user_changed: Arc::new(AtomicBool::new(false)),
+            audio_tx: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -439,8 +442,8 @@ impl AACPManager {
             state.connected_devices.clear();
             state.ear_detection_status.clear();
             state.old_ear_detection_status.clear();
-            state.audio_tx = None;
         }
+        *self.audio_tx.lock().unwrap() = None;
         self.connected.send_replace(false);
         self.disarm_hires_mic().await;
     }
@@ -1207,15 +1210,13 @@ impl AACPManager {
     /// previously installed channel.
     pub async fn take_audio_channel(&self) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel(AUDIO_CHANNEL_CAP);
-        let mut state = self.state.lock().await;
-        state.audio_tx = Some(tx);
+        *self.audio_tx.lock().unwrap() = Some(tx);
         rx
     }
 
     /// Stop forwarding audio SDUs
     pub async fn clear_audio_channel(&self) {
-        let mut state = self.state.lock().await;
-        state.audio_tx = None;
+        *self.audio_tx.lock().unwrap() = None;
     }
 
     /// Start the proprietary hi-res microphone stream (0x58 START).
@@ -1561,12 +1562,11 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
                 if crate::bluetooth::aacp_audio::is_audio(data) {
                     // Device-level liveness for the hi-res stall watchdog.
                     manager.mic_status.mark_sdu();
-                    let audio_tx = {
-                        let state = manager.state.lock().await;
-                        state.audio_tx.clone()
-                    };
+                    let audio_tx = manager.audio_tx.lock().unwrap().clone();
                     if let Some(tx) = audio_tx {
-                        let _ = tx.try_send(data.to_vec());
+                        if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(data.to_vec()) {
+                            manager.mic_status.note_dropped();
+                        }
                     }
                     continue;
                 }

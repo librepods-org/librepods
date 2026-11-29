@@ -37,6 +37,16 @@ const MAX_RESTART_BACKOFF: Duration = Duration::from_secs(30);
 /// state changes (e.g. the remaining bud doesn't stream its mic); retrying
 /// forever would only churn the AACP channel.
 const MAX_FAILED_RESTARTS: u32 = 3;
+/// A restarted stream only counts as recovered (resetting the restart backoff
+/// and the failure count) after delivering audio without a stall for this long.
+/// A STOP + START makes the AirPods re-route their audio and often leaves the
+/// mic silent for a couple of seconds; counting the first few frames as success
+/// let a struggling link be restarted every 2 s for as long as an hour, the mic
+/// choppy throughout, until the AirPods reconnected.
+const HEALTHY_STREAM: Duration = Duration::from_secs(10);
+/// Gaps between audio SDUs longer than this are counted in the periodic stats:
+/// an audible hole (an AAC-ELD frame is 7.5 ms of audio).
+const LATE_SDU_GAP: Duration = Duration::from_millis(100);
 const LEVEL_RELEASE: f32 = 0.85;
 /// After connecting, how long a parked mic waits for the first ear-detection
 /// report before it is unparked anyway (ear detection may be switched off).
@@ -99,6 +109,19 @@ pub struct MicStatus {
     active: Arc<AtomicBool>,
     app: Arc<Mutex<Option<String>>>,
     last_sdu: Arc<Mutex<Option<Instant>>>,
+    link: Arc<Mutex<LinkStats>>,
+}
+
+/// Delivery stats of the 0x58 stream since the last report, to tell a link
+/// that delivers late or not at all from audio LibrePods itself lost.
+#[derive(Default)]
+struct LinkStats {
+    /// Previous real SDU arrival (not the stall timer's grace start).
+    prev: Option<Instant>,
+    max_gap: Duration,
+    late: u32,
+    /// SDUs dropped because the decode thread fell behind.
+    dropped: u32,
 }
 
 impl MicStatus {
@@ -133,12 +156,44 @@ impl MicStatus {
         ANY_CAPTURE_ACTIVE.store(false, Ordering::Relaxed);
         *self.app.lock().unwrap() = None;
         *self.last_sdu.lock().unwrap() = None;
+        *self.link.lock().unwrap() = LinkStats::default();
         self.set_level(0.0);
     }
 
     /// Record that an audio SDU just arrived from the device.
     pub fn mark_sdu(&self) {
+        let now = Instant::now();
+        *self.last_sdu.lock().unwrap() = Some(now);
+        let mut link = self.link.lock().unwrap();
+        if let Some(prev) = link.prev.replace(now) {
+            let gap = now - prev;
+            link.max_gap = link.max_gap.max(gap);
+            if gap > LATE_SDU_GAP {
+                link.late += 1;
+            }
+        }
+    }
+
+    /// Start the stall timer for a new capture without counting the time since
+    /// the previous capture as a delivery gap.
+    fn start_stall_timer(&self) {
         *self.last_sdu.lock().unwrap() = Some(Instant::now());
+        self.link.lock().unwrap().prev = None;
+    }
+
+    /// An audio SDU was dropped because the decode thread wasn't keeping up.
+    pub fn note_dropped(&self) {
+        self.link.lock().unwrap().dropped += 1;
+    }
+
+    /// Return the stats since the last call and start a new period.
+    fn take_link_stats(&self) -> (Duration, u32, u32) {
+        let mut link = self.link.lock().unwrap();
+        let out = (link.max_gap, link.late, link.dropped);
+        link.max_gap = Duration::ZERO;
+        link.late = 0;
+        link.dropped = 0;
+        out
     }
 
     /// Time since the last audio SDU, or None if none has arrived yet.
@@ -237,6 +292,8 @@ async fn monitor_loop(
     // Earliest next START after one failed (don't retry on every poll).
     let mut next_start_at = Instant::now();
     let mut failed_restarts: u32 = 0;
+    // Since when the current capture has delivered audio without a stall.
+    let mut healthy_since: Option<Instant> = None;
     // Ear generation at which we gave up restarting; retry once it changes.
     let mut gave_up_at_ear: Option<u64> = None;
     // When the recorder disappeared while capturing (stop grace period).
@@ -378,6 +435,10 @@ async fn monitor_loop(
             && capture.is_some()
             && status.since_last_sdu().is_some_and(|d| d > STALL_TIMEOUT);
 
+        if stalled || capture.is_none() {
+            healthy_since = None;
+        }
+
         let action = capture_action(enabled, recording, worn, capture.is_some(), stalled);
         if worn_now && reset_when_worn && action != CaptureAction::Start {
             info!("[hires] bud back after a STOP with buds out; resetting A2DP");
@@ -415,9 +476,15 @@ async fn monitor_loop(
                     status.set_capture(app);
                 }
                 if worn_now {
-                    restart_backoff = STALL_TIMEOUT;
-                    failed_restarts = 0;
-                    gave_up_at_ear = None;
+                    let since = *healthy_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= HEALTHY_STREAM && failed_restarts > 0 {
+                        info!("[hires] mic stream healthy again after {} restart(s)", failed_restarts);
+                    }
+                    if since.elapsed() >= HEALTHY_STREAM {
+                        restart_backoff = STALL_TIMEOUT;
+                        failed_restarts = 0;
+                        gave_up_at_ear = None;
+                    }
                 }
             }
             CaptureAction::Restart => {
@@ -436,7 +503,8 @@ async fn monitor_loop(
                 }
                 if failed_restarts >= MAX_FAILED_RESTARTS {
                     warn!(
-                        "[hires] no mic audio after {} restarts; waiting for an ear change",
+                        "[hires] mic stream still stalling after {} restarts; leaving it \
+                         running and not restarting again until an ear change",
                         failed_restarts
                     );
                     gave_up_at_ear = Some(aacp.ear_generation());
@@ -444,9 +512,16 @@ async fn monitor_loop(
                 }
                 if Instant::now() >= next_restart_at {
                     failed_restarts += 1;
+                    let (_, late, dropped) = status.take_link_stats();
                     warn!(
-                        "[hires] no audio from device for {}ms, restarting capture",
-                        STALL_TIMEOUT.as_millis()
+                        "[hires] no audio from device for {}ms, restarting capture \
+                         (attempt {}, next restart no sooner than {}s; {} late SDUs, \
+                         {} dropped by LibrePods since the last report)",
+                        STALL_TIMEOUT.as_millis(),
+                        failed_restarts,
+                        restart_backoff.as_secs(),
+                        late,
+                        dropped
                     );
                     stop_capture(capture.take().unwrap(), &aacp).await;
                     capture = start_capture(&aacp, &addr, &status).await;
@@ -1023,7 +1098,7 @@ async fn start_capture(aacp: &AACPManager, addr: &str, status: &MicStatus) -> Op
     let rx = aacp.take_audio_channel().await;
     // Start the stall grace period now; the device should deliver SDUs (which
     // refresh this) well within STALL_TIMEOUT.
-    status.mark_sdu();
+    status.start_stall_timer();
     let decode_thread = spawn_decode_thread(rx, decoder, output, status.clone());
 
     if let Err(e) = aacp.send_start_audio().await {
@@ -1111,8 +1186,18 @@ fn spawn_decode_thread(
             let mut errors: u64 = 0;
             let mut env: f32 = 0.0;
             let mut pcm: Vec<i16> = Vec::with_capacity(4096);
+            let started = Instant::now();
+            let mut report_at: Option<Instant> = Some(started);
+            let mut got_audio = false;
 
             while let Some(sdu) = rx.blocking_recv() {
+                if !got_audio {
+                    got_audio = true;
+                    info!(
+                        "[audio] first mic audio {}ms after START",
+                        started.elapsed().as_millis()
+                    );
+                }
                 pcm.clear();
                 aacp_audio::demux_type58(&sdu, |au| match decoder.decode(au, &mut pcm) {
                     Some(_) => frames += 1,
@@ -1144,9 +1229,23 @@ fn spawn_decode_thread(
 
                 if frames > 0 && frames % 400 == 0 {
                     let secs = frames as f64 * ELD_FRAME_SAMPLES as f64 / ELD_SAMPLE_RATE as f64;
+                    // Real time it took to receive the last 400 frames: well
+                    // above their audio length means the link is losing audio.
+                    let now = Instant::now();
+                    let wall = report_at.map(|t| now - t);
+                    report_at = Some(now);
+                    let (max_gap, late, dropped) = status.take_link_stats();
                     info!(
-                        "[audio] {} frames ({:.0}s), {} errors, level {:.2}",
-                        frames, secs, errors, env
+                        "[audio] {} frames ({:.0}s), {} errors, level {:.2}; last 400 in {}, \
+                         max SDU gap {}ms, {} late, {} dropped",
+                        frames,
+                        secs,
+                        errors,
+                        env,
+                        wall.map_or("-".to_string(), |w| format!("{:.1}s", w.as_secs_f64())),
+                        max_gap.as_millis(),
+                        late,
+                        dropped
                     );
                 }
             }
