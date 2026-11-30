@@ -622,6 +622,8 @@ private slots:
         // Connection handler
         auto handleConnection = [this, localSocket]()
         {
+            // Connected successfully, so the next failure starts a fresh retry sequence
+            m_connectRetryCount = 0;
             connect(localSocket, &QBluetoothSocket::readyRead, this, [this, localSocket]()
                     {
             QByteArray data = localSocket->readAll();
@@ -635,18 +637,17 @@ private slots:
         {
             LOG_ERROR("Socket error: " << error << ", " << localSocket->errorString());
 
-            static int retryCount = 0;
-            if (retryCount < m_retryAttempts)
+            if (m_connectRetryCount < m_retryAttempts)
             {
-                retryCount++;
-                LOG_INFO("Retrying connection (attempt " << retryCount << ")");
+                m_connectRetryCount++;
+                LOG_INFO("Retrying connection (attempt " << m_connectRetryCount << ")");
                 QTimer::singleShot(1500, this, [this, device]()
                                    { connectToDevice(device); });
             }
             else
             {
-                LOG_ERROR("Failed to connect after 3 attempts");
-                retryCount = 0;
+                LOG_ERROR("Failed to connect after " << m_retryAttempts << " attempts");
+                m_connectRetryCount = 0;
             }
         };
 
@@ -981,6 +982,7 @@ private:
     QSettings *m_settings;
     AutoStartManager *m_autoStartManager;
     int m_retryAttempts = 3;
+    int m_connectRetryCount = 0;
     bool m_hideOnStart = false;
     DeviceInfo *m_deviceInfo;
     BleManager *m_bleManager;
