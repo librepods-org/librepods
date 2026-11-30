@@ -2655,20 +2655,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         BluetoothConnectionManager.aacpSocket = socket
 
                         if (xposedRemotePref.getBoolean("vendor_id_hook", false)) {
-                            attManager.connected {
+                            attManager.connected(adapter) {
                                 createBluetoothSocket(
                                     adapter,
                                     device,
                                     ParcelUuid.fromString("00000000-0000-0000-0000-000000000000"),
                                     31
                                 )
-                            }
-                            // Prime the cache in one short ATT session. Not on this thread: a
-                            // slow answer must not eat into the connect timeout.
-                            CoroutineScope(Dispatchers.IO).launch {
-                                attManager.readCharacteristic(ATTHandles.LOUD_SOUND_REDUCTION)
-                                attManager.readCharacteristic(ATTHandles.TRANSPARENCY)
-                                attManager.readCharacteristic(ATTHandles.HEARING_AID)
                             }
                         }
 
