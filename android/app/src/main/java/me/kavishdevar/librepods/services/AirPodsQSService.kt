@@ -234,9 +234,11 @@ class AirPodsQSService : TileService() {
     private fun getAvailableModes(): List<Int> {
         val modes = mutableListOf(
             NoiseControlMode.TRANSPARENCY.ordinal + 1,
-            NoiseControlMode.ADAPTIVE.ordinal + 1,
             NoiseControlMode.NOISE_CANCELLATION.ordinal + 1
         )
+        if (ServiceManager.getService()?.supportsAdaptiveListeningMode() != false) {
+            modes.add(1, NoiseControlMode.ADAPTIVE.ordinal + 1)
+        }
         if (isOffModeEnabled()) {
             modes.add(0, NoiseControlMode.OFF.ordinal + 1)
         }

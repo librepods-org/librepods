@@ -311,12 +311,15 @@ fun NewControlCenterDialogContent(
     var isConvAwarenessEnabled by remember { mutableStateOf(false) }
 
     val isOffModeEnabled = remember { sharedPreferences.getBoolean("off_listening_mode", true) }
-    val availableModes = remember(isOffModeEnabled) {
+    val isAdaptiveSupported = service?.supportsAdaptiveListeningMode() ?: true
+    val availableModes = remember(isOffModeEnabled, isAdaptiveSupported) {
         mutableListOf(
             NoiseControlMode.TRANSPARENCY,
-            NoiseControlMode.ADAPTIVE,
             NoiseControlMode.NOISE_CANCELLATION
         ).apply {
+            if (isAdaptiveSupported) {
+                add(1, NoiseControlMode.ADAPTIVE)
+            }
             if (isOffModeEnabled) {
                 add(0, NoiseControlMode.OFF)
             }
