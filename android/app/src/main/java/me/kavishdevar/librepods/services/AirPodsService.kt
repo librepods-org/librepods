@@ -2457,7 +2457,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION.value, 1
             )
             aacpManager.sendMediaInformataion(
-                localMac
+                localMac, streamingState = true
             )
             aacpManager.sendHijackReversed(
                 localMac
@@ -2472,8 +2472,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             TAG, "owns connection: $ownsConnection"
         )
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
-            if (!XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false) || ownsConnection == 0) {
-                Log.d(TAG, "not taking over, vendorid is probably not set to apple")
+            // Not owning the connection is no reason to hold back: that is what the AirPods
+            // report once the other device has taken them, which is when we need to ask.
+            if (!XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)) {
+                Log.d(TAG, "not taking over, vendorid is not set to apple")
                 return
             }
             if (aacpManager.getControlCommandStatus(AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION)?.value[0]?.toInt() != 1 || (aacpManager.audioSource?.mac != localMac && aacpManager.audioSource?.type != AACPManager.Companion.AudioSourceType.NONE)) {
@@ -2495,7 +2497,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION.value, 1
                 )
                 aacpManager.sendMediaInformataion(
-                    localMac
+                    localMac, streamingState = true
                 )
                 aacpManager.sendSmartRoutingShowUI(
                     localMac
@@ -2752,6 +2754,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         aacpManager.sendNotificationRequest()
                         aacpManager.sendRequestProximityKeys(AACPManager.Companion.ProximityKeyType.IRK.value)
                         if (!handleIncomingCallOnceConnected) stopHeadTracking()
+                        MediaController.reportStreamingState(force = true)
                     }, 5000)
 
                     sendBroadcast(

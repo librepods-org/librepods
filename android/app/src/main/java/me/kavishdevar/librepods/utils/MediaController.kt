@@ -63,6 +63,17 @@ object MediaController {
 
     var recentlyLostOwnership: Boolean = false
 
+    private const val REPORT_STREAMING_DELAY_MS = 1500L
+    private val reportStreamingRunnable = Runnable { reportStreamingState() }
+
+    // The debounce below drops every callback of a burst but the first, and the first is rarely
+    // the one that says playback started. Look again once the burst is over.
+    private val reevaluatePlaybackRunnable: Runnable = Runnable {
+        if (this::audioManager.isInitialized) {
+            cb.onPlaybackConfigChanged(audioManager.activePlaybackConfigurations)
+        }
+    }
+
     private var lastPlayWithReplay: Boolean = false
     private var lastPlayTime: Long = 0L
 
@@ -96,12 +107,37 @@ object MediaController {
         audioManager.registerAudioPlaybackCallback(cb, null)
     }
 
-    val cb = object : AudioManager.AudioPlaybackCallback() {
+    /**
+     * Tells the other connected device whether we are playing. For as long as it believes we
+     * are, it will not take the AirPods back for anything less than media of its own, so the
+     * "stopped" edge matters. The playback callback cannot be relied on for it: it fires while
+     * isMusicActive is still true, and the callbacks that follow may be debounced away. Hence
+     * this is also run a moment after every callback.
+     */
+    fun reportStreamingState(force: Boolean = false) {
+        if (!this::audioManager.isInitialized) return
+        val service = ServiceManager.getService() ?: return
+        val localMac = service.localMac
+        if (localMac.isEmpty()) return
+        val streaming = audioManager.isMusicActive
+        if (streaming && audioManager.activePlaybackConfigurations.isEmpty()) {
+            // nothing is playing any more and isMusicActive has yet to notice; no callback
+            // will announce it when it does
+            handler.removeCallbacks(reportStreamingRunnable)
+            handler.postDelayed(reportStreamingRunnable, REPORT_STREAMING_DELAY_MS)
+        }
+        if (!force && streaming == service.aacpManager.lastSentStreamingState) return
+        service.aacpManager.sendMediaInformataion(localMac, streaming)
+    }
+
+    val cb: AudioManager.AudioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         @RequiresApi(Build.VERSION_CODES.R)
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             super.onPlaybackConfigChanged(configs)
             val now = SystemClock.uptimeMillis()
             val isActive = audioManager.isMusicActive
+            handler.removeCallbacks(reportStreamingRunnable)
+            handler.postDelayed(reportStreamingRunnable, REPORT_STREAMING_DELAY_MS)
             Log.d("MediaController", "Playback config changed, iPausedTheMedia: $iPausedTheMedia, isActive: $isActive, pausedForOtherDevice: $pausedForOtherDevice, lastKnownIsMusicActive: $lastKnownIsMusicActive")
 
             if (!isActive && lastPlayWithReplay && now - lastPlayTime < 2500L) {
@@ -115,9 +151,12 @@ object MediaController {
             if (now - lastPlaybackCallbackAt < PLAYBACK_DEBOUNCE_MS) {
                 Log.d("MediaController", "Ignoring playback callback due to debounce (${now - lastPlaybackCallbackAt}ms)")
                 lastPlaybackCallbackAt = now
+                handler.removeCallbacks(reevaluatePlaybackRunnable)
+                handler.postDelayed(reevaluatePlaybackRunnable, PLAYBACK_DEBOUNCE_MS)
                 return
             }
             lastPlaybackCallbackAt = now
+            handler.removeCallbacks(reevaluatePlaybackRunnable)
 
             if (now - lastSelfActionAt < SELF_ACTION_IGNORE_MS) {
                 Log.d("MediaController", "Ignoring playback callback because it's likely caused by our own action (${now - lastSelfActionAt}ms since last self-action)")
