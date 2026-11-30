@@ -698,7 +698,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     updateNotificationContent(false)
                     aacpManager.disconnected()
                     BluetoothConnectionManager.aacpSocket = null
-                    BluetoothConnectionManager.attSocket = null
+                    attManager.disconnected()
                 }
             }
         }
@@ -2652,25 +2652,25 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         socket.connect()
                         this@AirPodsService.device = device
                         val xposedRemotePref = XposedRemotePrefProvider.create()
-                        val attSocket = if (xposedRemotePref.getBoolean("vendor_id_hook", false)) {
-                            createBluetoothSocket(
-                                adapter,
-                                device,
-                                ParcelUuid.fromString("00000000-0000-0000-0000-000000000000"),
-                                31
-                            )
-                        } else null
-                        attSocket?.connect()
-
-                        if (attSocket != null) {
-                            attManager.startReader()
-                            attManager.readCharacteristic(ATTHandles.LOUD_SOUND_REDUCTION)
-                            attManager.readCharacteristic(ATTHandles.TRANSPARENCY)
-                            attManager.readCharacteristic(ATTHandles.HEARING_AID)
-                        }
-
                         BluetoothConnectionManager.aacpSocket = socket
-                        BluetoothConnectionManager.attSocket = attSocket
+
+                        if (xposedRemotePref.getBoolean("vendor_id_hook", false)) {
+                            attManager.connected {
+                                createBluetoothSocket(
+                                    adapter,
+                                    device,
+                                    ParcelUuid.fromString("00000000-0000-0000-0000-000000000000"),
+                                    31
+                                )
+                            }
+                            // Prime the cache in one short ATT session. Not on this thread: a
+                            // slow answer must not eat into the connect timeout.
+                            CoroutineScope(Dispatchers.IO).launch {
+                                attManager.readCharacteristic(ATTHandles.LOUD_SOUND_REDUCTION)
+                                attManager.readCharacteristic(ATTHandles.TRANSPARENCY)
+                                attManager.readCharacteristic(ATTHandles.HEARING_AID)
+                            }
+                        }
 
                         // Create AirPodsInstance from stored config if available
                         if (airpodsInstance == null && config.airpodsModelNumber.isNotEmpty()) {
@@ -2879,7 +2879,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         aacpManager.disconnected()
 
         BluetoothConnectionManager.aacpSocket = null
-        BluetoothConnectionManager.attSocket = null
+        attManager.disconnected()
 
         updateNotificationContent(false)
         sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DISCONNECTED).apply {
