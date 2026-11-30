@@ -17,7 +17,7 @@ backdrop = "2.0.1"
 billing = "9.1.0"
 hilt = "2.60.1"
 #noinspection NewerVersionAvailable
-xposed = "101.0.0"
+xposed = "102.0.0"
 lifecycleProcess = "2.11.0"
 play = "2.0.2"
 nav3Core = "1.2.0"
