@@ -2953,6 +2953,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         return ancNotification.status
     }
 
+    // Unknown models keep Adaptive, so it is only hidden for models known to lack it.
+    fun supportsAdaptiveListeningMode(): Boolean {
+        return airpodsInstance?.model?.capabilities?.contains(Capability.ADAPTIVE_AUDIO) ?: true
+    }
+
     fun disconnectAudio(context: Context, device: BluetoothDevice?) {
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
         if (checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") == PackageManager.PERMISSION_GRANTED) {
