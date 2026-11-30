@@ -202,6 +202,14 @@ class LibrePodsService: Service() {
     private val audioYieldedToOtherDevice: MutableSet<MacAddress> =
         Collections.synchronizedSet(mutableSetOf())
 
+    // Devices disconnected on this phone outside LibrePods, e.g. from Android's
+    // Bluetooth menu (A2DP goes through DISCONNECTING only when this phone asks
+    // for the disconnect; a drop by the AirPods goes straight to DISCONNECTED).
+    // Auto-connect leaves them alone until their audio connects again, the case
+    // lid closes, or Bluetooth restarts.
+    private val manuallyDisconnected: MutableSet<MacAddress> =
+        Collections.synchronizedSet(mutableSetOf())
+
     private val pendingAudioReleaseChecks = ConcurrentHashMap<MacAddress, Job>()
 
     @Volatile
@@ -293,6 +301,12 @@ class LibrePodsService: Service() {
         }
     }
 
+    private fun isAutoConnectPaused(mac: MacAddress, what: String): Boolean {
+        if (mac !in manuallyDisconnected) return false
+        Log.i(TAG, "Not auto-connecting ${mac.toRedactedString()} ($what): it was disconnected manually")
+        return true
+    }
+
     private fun attemptConnect(trigger: String) {
         val candidates = bleManager.getCandidateDevicesForProxConnect()
         if (candidates.isEmpty()) {
@@ -301,6 +315,7 @@ class LibrePodsService: Service() {
         }
 
         for ((device, accessoryState) in candidates) {
+            if (isAutoConnectPaused(device.macAddress, "$trigger takeover")) continue
             val settings = device.settings.value
 
             val shouldConnect = when (trigger) {
@@ -821,7 +836,10 @@ class LibrePodsService: Service() {
         // Always ensure the AirPods are active A2DP when intentional media starts
         // on this phone (prevents getting stuck on speaker if state ever desyncs).
         val audioConnected = isAudioConnected(connectedApple.bluetoothDevice)
-        if (audioConnected == false && earPresenceOf(connectedApple.state.value.componentState) != EarPresence.NONE) {
+        if (audioConnected == false &&
+            earPresenceOf(connectedApple.state.value.componentState) != EarPresence.NONE &&
+            !isAutoConnectPaused(connectedApple.macAddress, "media start")
+        ) {
             Log.i(TAG, "Phone started media playback while wearing ${connectedApple.macAddress.toRedactedString()} but A2DP is disconnected; re-enabling audio")
             audioReleasedByLibrePods.remove(connectedApple.macAddress)
             connectedApple.enableAudio()
@@ -985,6 +1003,7 @@ class LibrePodsService: Service() {
                         bleManager.start()
                     }
                     BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
+                        manuallyDisconnected.clear()
                         bleManager.stop()
                     }
                 }
@@ -1033,7 +1052,8 @@ class LibrePodsService: Service() {
                     BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
                     BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> onAudioProfileStateChanged(
                         bluetoothDevice,
-                        intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                        intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1),
+                        isA2dp = action == BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED
                     )
                 }
             }
@@ -1099,10 +1119,13 @@ class LibrePodsService: Service() {
             .forEach { onDeviceConnected(it) }
     }
 
-    private fun onAudioProfileStateChanged(bluetoothDevice: BluetoothDevice, state: Int) {
+    private fun onAudioProfileStateChanged(bluetoothDevice: BluetoothDevice, state: Int, isA2dp: Boolean) {
         val mac = MacAddress(bluetoothDevice.address)
         when (state) {
             BluetoothProfile.STATE_CONNECTED -> {
+                if (manuallyDisconnected.remove(mac)) {
+                    Log.i(TAG, "Audio for ${mac.toRedactedString()} connected again; resuming auto-connect")
+                }
                 audioDisconnectingDevices.remove(mac)
                 pendingAudioReleaseChecks.remove(mac)?.cancel()
                 if (mac in audioYieldedToOtherDevice) {
@@ -1121,6 +1144,9 @@ class LibrePodsService: Service() {
                 if (mac !in audioReleasedByLibrePods) {
                     audioDisconnectingDevices.add(mac)
                     cancelPendingA2dpReceiver(mac)
+                    if (isA2dp && devices.value[mac] is AppleDevice && manuallyDisconnected.add(mac)) {
+                        Log.i(TAG, "A2DP for ${mac.toRedactedString()} is being disconnected on this phone outside LibrePods; pausing auto-connect")
+                    }
                 }
             }
 
@@ -1284,7 +1310,8 @@ class LibrePodsService: Service() {
                             if (
                                 settings.alwaysConnectWhenAccessoryDisconnected &&
                                 appleState.state == AccessoryState.Disconnected &&
-                                System.currentTimeMillis() - appleState.lastDisconnected > 5_000
+                                System.currentTimeMillis() - appleState.lastDisconnected > 5_000 &&
+                                !isAutoConnectPaused(device.macAddress, "nearby")
                             ) {
                                 Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby and disconnected, connecting")
                                 device.connect()
@@ -1399,6 +1426,12 @@ class LibrePodsService: Service() {
                     device.connectionState.value == ConnectionState.CONNECTED
                 ) {
                     broadcastColorOsBattery(device)
+                }
+
+                if (previousState.caseLidOpen && !state.caseLidOpen &&
+                    manuallyDisconnected.remove(device.macAddress)
+                ) {
+                    Log.i(TAG, "Case lid closed for ${device.macAddress.toRedactedString()}; resuming auto-connect")
                 }
 
                 when {
@@ -2115,6 +2148,8 @@ class LibrePodsService: Service() {
                         TAG,
                         "Audio for ${device.macAddress.toRedactedString()} is disconnecting externally; skipping ear-detection audio reconnect"
                     )
+                } else if (isAutoConnectPaused(device.macAddress, "ear detection")) {
+                    // Disconnected manually; wait for the user to connect again.
                 } else {
                     Log.d(
                         TAG,

@@ -29,6 +29,10 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
 - **No speaker blip when inserting one bud:**
   - With *disconnect when not wearing* on, putting one bud back in sent `KEYCODE_MEDIA_PLAY` before A2DP had reconnected, so playback resumed on the phone speaker for several seconds (upstream behavior too).
   - Play is now sent immediately only if A2DP is already connected; otherwise it waits for the `waitForA2dpConnection` callback, then for media to leave `TYPE_BUILTIN_SPEAKER` (up to 1.5 s).
+- **Manual disconnects are respected:**
+  - Disconnecting the AirPods from Android's Bluetooth menu (or LibrePods' own Disconnect) was undone within ~10 s by auto-connect (*connect on media*, *always connect when nearby*), because the only guard was a 5 s window after `lastDisconnected`.
+  - When A2DP goes through `STATE_DISCONNECTING` (this phone asked for the disconnect) and LibrePods didn't release the audio itself, the device is added to `manuallyDisconnected`. Remote drops (case, out of range) go straight to `DISCONNECTED` and aren't flagged.
+  - While flagged, the media/call takeover, nearby auto-connect, media-start A2DP recovery and ear-detection reconnect skip the device. The flag clears when its audio connects again, the case lid closes, or Bluetooth turns off.
 - **`RenamePacket` & `RenameScreen` fix (`4ca583a`):**
   - Fixed 16-bit LE length and UTF-8 byte-length encoding in `RenamePacket` (prevented AirPods firmware crashes/reboots when opening the Rename screen).
   - Skipped sending on screen open/unchanged text and debounced typing by 400 ms.
