@@ -377,7 +377,7 @@ class AirPodsQSService : TileService() {
             tile.state = Tile.STATE_INACTIVE
             tile.label = deviceName
             tile.subtitle = getString(if (reconnecting) R.string.reconnecting else R.string.tap_to_reconnect)
-            tile.icon = Icon.createWithResource(this, R.drawable.ic_airpods)
+            tile.icon = Icon.createWithResource(this, R.drawable.ic_airpods_square)
         }
 
         try {
@@ -440,7 +440,7 @@ class AirPodsQSService : TileService() {
             NoiseControlMode.TRANSPARENCY.ordinal + 1 -> R.drawable.ic_transparency
             NoiseControlMode.ADAPTIVE.ordinal + 1 -> R.drawable.ic_adaptive
             NoiseControlMode.NOISE_CANCELLATION.ordinal + 1 -> R.drawable.ic_noise_cancellation
-            else -> R.drawable.ic_airpods
+            else -> R.drawable.ic_airpods_square
         }
     }
 

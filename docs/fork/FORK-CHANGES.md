@@ -52,6 +52,7 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - Wired `AirPodsQSService` to `LibrePodsService` with tap-to-reconnect when disconnected and a Compose `TileService.showDialog()` listening-mode + Conversation Awareness picker when connected.
   - Added an open-app pill button next to the battery badge and *Settings → Interaction → Quick Settings tile action* (`Open listening mode dialog` / `Cycle all available modes` / `Cycle selected modes`).
   - Fixed Apple-theme Adaptive mode label clipping in `NoiseControlSettings.kt`.
+  - The disconnected tile uses a square copy of the AirPods icon (`ic_airpods_square`): ColorOS fits tile icons into a square without keeping their aspect ratio, which squeezed the wide original sideways.
 - **Dynamic app-icon shortcuts (`30ff029`, `57c2c53`, `ce0b447`, `3910e55`, `ef5c55d`):**
   - Live launcher shortcuts reflecting connection state & model capabilities (supported listening modes including **Off** when `ALLOW_OFF_OPTION` is enabled, plus Connect/Disconnect).
   - Uniform white tint on `#1C222A` adaptive badges via `Icon.createWithAdaptiveBitmap()`.
