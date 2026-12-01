@@ -427,6 +427,7 @@ class AACPManager {
                     callback?.onUnknownPacketReceived(packet)
                     return
                 }
+                val previousOwns = owns
                 setControlCommandStatusValue(
                     ControlCommandIdentifiers.fromByte(controlCommand.identifier) ?: return,
                     controlCommand.value
@@ -467,7 +468,7 @@ class AACPManager {
                     )
                 }
 
-                if (controlCommandIdentifier == ControlCommandIdentifiers.OWNS_CONNECTION) {
+                if (controlCommandIdentifier == ControlCommandIdentifiers.OWNS_CONNECTION && owns != previousOwns) {
                     callback?.onOwnershipChangeReceived(owns)
                 }
 
@@ -1267,6 +1268,7 @@ class AACPManager {
         controlCommandStatusList.clear()
         controlCommandListeners.clear()
         owns = false
+        lastSentStreamingState = null
         oldConnectedDevices = listOf()
         connectedDevices = listOf()
         audioSource = null

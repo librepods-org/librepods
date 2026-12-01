@@ -43,6 +43,13 @@ object MediaController {
     private lateinit var preferenceChangeListener: SharedPreferences.OnSharedPreferenceChangeListener
 
     var pausedWhileTakingOver = false
+        set(value) {
+            field = value
+            handler.removeCallbacks(clearPausedWhileTakingOverRunnable)
+            if (value) {
+                handler.postDelayed(clearPausedWhileTakingOverRunnable, PAUSED_WHILE_TAKING_OVER_TIMEOUT_MS)
+            }
+        }
     var pausedForOtherDevice = false
 
     private var lastSelfActionAt: Long = 0L
@@ -55,6 +62,15 @@ object MediaController {
     private val clearPausedForOtherDeviceRunnable = Runnable {
         pausedForOtherDevice = false
         Log.d("MediaController", "Cleared pausedForOtherDevice after timeout, resuming normal playback monitoring")
+    }
+
+    private const val PAUSED_WHILE_TAKING_OVER_TIMEOUT_MS = 10_000L
+    private val clearPausedWhileTakingOverRunnable = Runnable {
+        if (pausedWhileTakingOver) {
+            Log.w("MediaController", "Clearing stale pausedWhileTakingOver after timeout")
+            pausedWhileTakingOver = false
+            iPausedTheMedia = false
+        }
     }
 
     private var relativeVolume: Boolean = false
@@ -205,8 +221,13 @@ object MediaController {
                     Log.d("MediaController", "Still not active while pausedForOtherDevice; will clear state after timeout")
                 }
 
-                lastKnownIsMusicActive = isActive
+                lastKnownIsMusicActive = hasNewMusicOrMovie && isActive
                 return
+            }
+
+            if (isActive && !pausedWhileTakingOver && iPausedTheMedia) {
+                Log.d("MediaController", "User resumed playback manually; clearing stale iPausedTheMedia")
+                iPausedTheMedia = false
             }
 
             if (configs != null && !iPausedTheMedia) {
