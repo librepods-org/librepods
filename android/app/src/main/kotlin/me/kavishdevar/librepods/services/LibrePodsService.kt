@@ -899,6 +899,18 @@ class LibrePodsService: Service() {
                 }
                 "me.kavishdevar.librepods.debug.INJECT_TONE" ->
                     hiResMicProbe.injectToneSelfTest(intent.getIntExtra("seconds", 6))
+                "me.kavishdevar.librepods.debug.A2DP_SUSPEND_CYCLE" -> {
+                    // Research: AVDTP suspend/start without disconnecting (librepods PR #888, wpods).
+                    val gapMs = intent.getIntExtra("gapMs", 400).toLong()
+                    val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                    CoroutineScope(Dispatchers.Main).launch {
+                        am.setParameters("A2dpSuspended=true")
+                        Log.i("HiResMicProbe", "A2dpSuspended=true")
+                        delay(gapMs)
+                        am.setParameters("A2dpSuspended=false")
+                        Log.i("HiResMicProbe", "A2dpSuspended=false after ${gapMs} ms")
+                    }
+                }
             }
         }
     }
@@ -911,6 +923,7 @@ class LibrePodsService: Service() {
             addAction("me.kavishdevar.librepods.debug.AACP_CONTROL")
             addAction("me.kavishdevar.librepods.debug.DUMP_STATE")
             addAction("me.kavishdevar.librepods.debug.HIRES_ENABLE")
+            addAction("me.kavishdevar.librepods.debug.A2DP_SUSPEND_CYCLE")
         }
         // Only senders holding DUMP (adb shell / root) can trigger these.
         registerReceiver(hiResDebugReceiver, filter, "android.permission.DUMP", null, RECEIVER_EXPORTED)

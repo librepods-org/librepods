@@ -288,9 +288,10 @@ class AppleDevice(
     suspend fun readATTCharacteristic(handle: ATTHandle): ByteArray? = att.readCharacteristic(handle)
 
     fun requestMicrophoneStream() = aacp.requestMicrophoneStream()
-    fun endMicrophoneStream() {
+    /** [resetA2dp] = false skips the A2DP disconnect/reconnect, which makes media apps pause. */
+    fun endMicrophoneStream(resetA2dp: Boolean = true) {
         aacp.endMicrophoneStream()
-        reconnectA2dp()
+        if (resetA2dp) reconnectA2dp()
     }
 
     fun startRecording(recording: Recording) {

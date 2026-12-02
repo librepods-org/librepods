@@ -89,8 +89,9 @@ class HiResMicProbe(private val context: Context) {
     fun stop() {
         if (!running && policy == null) return
         device?.let {
-            it.endMicrophoneStream()
+            it.endMicrophoneStream(resetA2dp = false)
             Log.i(TAG, "STOP sent")
+            A2dpStreamRestart.afterMicStop(context, CoroutineScope(Dispatchers.Default))
         }
         collectJob?.cancel()
         collectJob = null

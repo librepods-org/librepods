@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit
  * until then the recorder keeps the phone mic instead of getting silence, and if the AirPods never
  * deliver it simply stays there. APM then re-routes active recorders to the now-available submix;
  * after that, gaps are filled with silence so the submix input doesn't disappear mid-recording. The stream keeps running for [LINGER_MS] after the last
- * recorder stops, because every STOP is followed by an A2DP reset.
+ * recorder stops. After STOP, [A2dpStreamRestart] suspends and resumes A2DP instead of upstream's disconnect.
  */
 class HiResMicManager(private val context: Context) {
     companion object {
@@ -267,7 +267,8 @@ class HiResMicManager(private val context: Context) {
     private fun stopStream(reason: String, sendStop: Boolean) {
         stopJob?.cancel(); stopJob = null
         if (sendStop) {
-            runCatching { device?.endMicrophoneStream() }
+            runCatching { device?.endMicrophoneStream(resetA2dp = false) }
+                .onSuccess { A2dpStreamRestart.afterMicStop(context, scope) }
                 .onFailure { Log.w(TAG, "STOP failed", it) }
         }
         collectJob?.cancel(); collectJob = null
