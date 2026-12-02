@@ -1,6 +1,10 @@
 package me.kavishdevar.librepods.services
 
+import android.bluetooth.BluetoothHeadset
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
@@ -52,6 +56,7 @@ class HiResMicManager(private val context: Context) {
         private const val SAMPLE_RATE = 64_000
         private const val LINGER_MS = 60_000L
         private const val STALL_MS = 2_000L
+        private const val START_DELAY_MS = 600L
         private const val MAX_RESTARTS = 3
         private val ELD_ASC = byteArrayOf(0xF8.toByte(), 0xE6.toByte(), 0x30, 0x00)
         private const val RULE_MATCH_ATTRIBUTE_CAPTURE_PRESET = 2
@@ -86,6 +91,7 @@ class HiResMicManager(private val context: Context) {
     // Stream state
     private var streaming = false
     private var stopJob: Job? = null
+    private var startJob: Job? = null
     private var collectJob: Job? = null
     private var worker: Thread? = null
     @Volatile private var workerRunning = false
@@ -113,20 +119,43 @@ class HiResMicManager(private val context: Context) {
     private val modeListener = AudioManager.OnModeChangedListener { reconcile() }
     private val commDeviceListener = AudioManager.OnCommunicationDeviceChangedListener { reconcile() }
 
-    private fun callActive(): Boolean =
-        am.mode != AudioManager.MODE_NORMAL ||
+    // Some apps open the Bluetooth call link without a mode change or communication device
+    // (Gemini voice, 2026-12-02 18:33: mode 7, SCO opened by the stack); the headset's audio
+    // state broadcast is the one signal every path sends, from the moment SCO starts connecting.
+    @Volatile private var scoState = BluetoothHeadset.STATE_AUDIO_DISCONNECTED
+    private val scoReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            val state = intent.getIntExtra(BluetoothHeadset.EXTRA_STATE, BluetoothHeadset.STATE_AUDIO_DISCONNECTED)
+            if (state == scoState) return
+            scoState = state
+            Log.i(TAG, "Bluetooth call link: ${when (state) {
+                BluetoothHeadset.STATE_AUDIO_CONNECTING -> "connecting"
+                BluetoothHeadset.STATE_AUDIO_CONNECTED -> "connected"
+                else -> "disconnected"
+            }}")
+            reconcile()
+        }
+    }
+
+    fun callActive(): Boolean =
+        scoState != BluetoothHeadset.STATE_AUDIO_DISCONNECTED ||
+            am.mode != AudioManager.MODE_NORMAL ||
             am.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         am.addOnModeChangedListener(context.mainExecutor, modeListener)
         am.addOnCommunicationDeviceChangedListener(context.mainExecutor, commDeviceListener)
+        // Exported: the broadcast comes from the Bluetooth app, which NOT_EXPORTED filters out
+        // (seen 18:37:37: AudioService got it, we didn't). The action is a protected broadcast.
+        context.registerReceiver(scoReceiver, IntentFilter(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED), Context.RECEIVER_EXPORTED)
     }
 
     fun release() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         runCatching { am.removeOnModeChangedListener(modeListener) }
         runCatching { am.removeOnCommunicationDeviceChangedListener(commDeviceListener) }
+        runCatching { context.unregisterReceiver(scoReceiver) }
         synchronized(this) { disarm("service destroyed") }
     }
 
@@ -152,7 +181,7 @@ class HiResMicManager(private val context: Context) {
                 !enabled -> "disabled"
                 device == null -> "disconnected"
                 !worn -> "not worn"
-                else -> "call (mode ${am.mode})"
+                else -> if (scoState != BluetoothHeadset.STATE_AUDIO_DISCONNECTED) "Bluetooth call link" else "call (mode ${am.mode})"
             }
         )
         if (policy != null) onRecorders(am.activeRecordingConfigurations)
@@ -213,6 +242,7 @@ class HiResMicManager(private val context: Context) {
     }
 
     private fun disarm(reason: String) {
+        startJob?.cancel(); startJob = null
         if (streaming) stopStream(reason, sendStop = device != null)
         if (callbackRegistered) {
             runCatching { am.unregisterAudioRecordingCallback(recordingCallback) }
@@ -238,11 +268,29 @@ class HiResMicManager(private val context: Context) {
             val desc = ours.map { "src${it.clientAudioSource}@${deviceName(it.audioDevice)}" }
             if (ours.isNotEmpty()) {
                 stopJob?.cancel(); stopJob = null
-                if (!streaming && restarts >= MAX_RESTARTS) {
+                if (!streaming && callActive()) {
+                    Log.i(TAG, "recorders: $desc; Bluetooth call link is up, not starting the stream")
+                } else if (!streaming && restarts >= MAX_RESTARTS) {
                     Log.i(TAG, "recorders: $desc; AirPods sent no audio earlier, staying on the phone mic")
+                } else if (!streaming && startJob == null) {
+                    // Apps that want the Bluetooth mic (Gemini voice) open the call link right after
+                    // their recorder starts; even one START/STOP pair at that moment crashed the AirPods
+                    // (2026-12-02 18:39:49, call link 11 ms after START). Wait, then check again.
+                    Log.i(TAG, "recorder(s) started: $desc; starting stream in ${START_DELAY_MS} ms unless a call link opens")
+                    startJob = scope.launch {
+                        delay(START_DELAY_MS)
+                        synchronized(this@HiResMicManager) {
+                            startJob = null
+                            when {
+                                policy == null || streaming -> {}
+                                callActive() -> Log.i(TAG, "Bluetooth call link opened; not starting the stream")
+                                !recordersActive() -> Log.i(TAG, "recorders gone before the stream started")
+                                else -> startStream()
+                            }
+                        }
+                    }
                 } else if (!streaming) {
-                    Log.i(TAG, "recorder(s) started: $desc; starting stream")
-                    startStream()
+                    Log.i(TAG, "recorders: $desc; stream start pending")
                 } else {
                     Log.i(TAG, "recorders: $desc")
                 }
@@ -292,7 +340,7 @@ class HiResMicManager(private val context: Context) {
         stopJob?.cancel(); stopJob = null
         if (sendStop) {
             runCatching { device?.endMicrophoneStream(resetA2dp = false) }
-                .onSuccess { A2dpStreamRestart.afterMicStop(context, scope) }
+                .onSuccess { A2dpStreamRestart.afterMicStop(context, scope, ::callActive) }
                 .onFailure { Log.w(TAG, "STOP failed", it) }
         }
         collectJob?.cancel(); collectJob = null

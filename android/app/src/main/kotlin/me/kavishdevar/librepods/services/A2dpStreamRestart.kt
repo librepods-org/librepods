@@ -21,18 +21,18 @@ object A2dpStreamRestart {
     private const val AFTER_STOP_MS = 800L
     private const val GAP_MS = 400L
 
-    fun afterMicStop(context: Context, scope: CoroutineScope) {
+    fun afterMicStop(context: Context, scope: CoroutineScope, callActive: () -> Boolean = { false }) {
         val am = context.getSystemService(AudioManager::class.java)
         scope.launch {
             delay(AFTER_STOP_MS)
             // During a call AudioService holds A2dpSuspended itself; don't touch it.
-            if (am.mode != AudioManager.MODE_NORMAL) {
-                Log.i(TAG, "A2DP restart skipped: audio mode ${am.mode}")
+            if (am.mode != AudioManager.MODE_NORMAL || callActive()) {
+                Log.i(TAG, "A2DP restart skipped: call or Bluetooth call link active (mode ${am.mode})")
                 return@launch
             }
             am.setParameters("A2dpSuspended=true")
             delay(GAP_MS)
-            if (am.mode != AudioManager.MODE_NORMAL) {
+            if (am.mode != AudioManager.MODE_NORMAL || callActive()) {
                 Log.i(TAG, "A2DP restart: call started during the gap, leaving resume to the system")
                 return@launch
             }
