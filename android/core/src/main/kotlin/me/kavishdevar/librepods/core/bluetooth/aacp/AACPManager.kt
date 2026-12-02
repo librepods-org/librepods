@@ -678,10 +678,10 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.MICROPHONE_STREAM -> {
                 try {
-                    MicrophoneFrame.parsePacket(packet).forEach{ frame ->
-                        CoroutineScope(Dispatchers.IO).launch {
-                            device.emitMicrophoneFrame(frame)
-                        }
+                    // Emit in arrival order: one coroutine per frame on Dispatchers.IO let frames overtake
+                    // each other (~5-9 % out of order), which garbled AAC-ELD's overlap and sounded robotic.
+                    MicrophoneFrame.parsePacket(packet).forEach { frame ->
+                        device.emitMicrophoneFrame(frame)
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to parse microphoneState packet", e)
@@ -1201,12 +1201,13 @@ class AACPManager(private val device: AppleDevice) {
         return sendPacket(packet)
     }
 
-    fun requestMicrophoneStream(): Boolean {
+    /** [codec]: AMP codec ID; iOS sends 130 (0x82), or 257 when the accessory supports it (untested). */
+    fun requestMicrophoneStream(codec: Int = 0x82): Boolean {
         val payload = byteArrayOf(
             0x00, 0x00,
             0x09, 0x00, // length
             0x00, 0x01,
-            0x82.toByte(), 0x00,
+            codec.toByte(), (codec shr 8).toByte(),
             0x00, 0x00,
             0x04, 0x96.toByte(),
             0x00

@@ -116,8 +116,9 @@ class AppleDevice(
         _events.emit(event)
     }
 
-    internal suspend fun emitMicrophoneFrame(frame: MicrophoneFrame) {
-        _microphoneFrames.emit(frame)
+    /** Called on the AACP reader thread, so frames reach collectors in arrival order (AAC-ELD needs that). */
+    internal fun emitMicrophoneFrame(frame: MicrophoneFrame) {
+        if (!_microphoneFrames.tryEmit(frame)) android.util.Log.w("AppleDevice", "mic frame buffer full, dropped ts=${frame.timestamp}")
     }
 
     val aacp = AACPManager(this)
@@ -287,7 +288,7 @@ class AppleDevice(
 
     suspend fun readATTCharacteristic(handle: ATTHandle): ByteArray? = att.readCharacteristic(handle)
 
-    fun requestMicrophoneStream() = aacp.requestMicrophoneStream()
+    fun requestMicrophoneStream(codec: Int = 0x82) = aacp.requestMicrophoneStream(codec)
     /** [resetA2dp] = false skips the A2DP disconnect/reconnect, which makes media apps pause. */
     fun endMicrophoneStream(resetA2dp: Boolean = true) {
         aacp.endMicrophoneStream()
