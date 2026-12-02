@@ -559,10 +559,8 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.MICROPHONE_STREAM -> {
                 try {
-                    MicrophoneFrame.parsePacket(packet).forEach{ frame ->
-                        CoroutineScope(Dispatchers.IO).launch {
-                            device.emitMicrophoneFrame(frame)
-                        }
+                    MicrophoneFrame.parsePacket(packet).forEach { frame ->
+                        device.emitMicrophoneFrame(frame)
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to parse microphoneState packet", e)
