@@ -25,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
@@ -55,6 +56,8 @@ class HiResMicManager(private val context: Context) {
         const val KEY_ENABLED = "enabled"
         /** true: only recordings whose Bluetooth-mic request the module redirected get the hi-res mic. */
         const val KEY_ONLY_BT_APPS = "only_bt_apps"
+        // Set while Conversation Awareness is off because of the stream, so it's restored even if the app dies.
+        private const val KEY_CA_PAUSED = "ca_paused_by_stream"
         private const val REDIRECT_WINDOW_MS = 10_000L
         private const val SAMPLE_RATE = 64_000
         // The remote submix only takes up to 48 kHz; at 64 kHz it fell back to 8 kHz (phone-call bandwidth).
@@ -200,6 +203,8 @@ class HiResMicManager(private val context: Context) {
         this.device = device
         this.worn = worn
         Log.i(TAG, "update: connected=${device != null} worn=$worn enabled=$enabled")
+        // A previous stream may have ended without restoring it (app killed, link dropped).
+        if (device != null && !streaming && prefs.getBoolean(KEY_CA_PAUSED, false)) resumeConversationAwareness(device)
         reconcile()
     }
 
@@ -393,8 +398,33 @@ class HiResMicManager(private val context: Context) {
         streaming = true
         // Debug: cacheDir/hires_codec holds a codec ID to request instead of 130 (0x82).
         val codec = runCatching { java.io.File(context.cacheDir, "hires_codec").readText().trim().toInt() }.getOrDefault(0x82)
+        pauseConversationAwareness(d)
         val sent = d.requestMicrophoneStream(codec)
         Log.i(TAG, "stream START sent=$sent codec=$codec")
+    }
+
+    /**
+     * Conversation Awareness reacts to the wearer's own voice, so during a recording it kept taking the AirPods
+     * out of ANC every few seconds. iPadOS keeps ANC while recording, so turn it off for the stream.
+     */
+    private fun pauseConversationAwareness(d: AppleDevice) {
+        val on = d.state.value.controlStates[ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG]?.getOrNull(0) == 0x01.toByte()
+        if (!on) return
+        if (d.setControlCommand(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG, false)) {
+            prefs.edit().putBoolean(KEY_CA_PAUSED, true).apply()
+            Log.i(TAG, "Conversation Awareness paused for the stream")
+        }
+    }
+
+    private fun resumeConversationAwareness(d: AppleDevice?) {
+        if (!prefs.getBoolean(KEY_CA_PAUSED, false) || d == null) return
+        val current = d.state.value.controlStates[ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG]?.getOrNull(0)
+        // Turned back on meanwhile (by the user): nothing to restore.
+        if (current == 0x01.toByte()) { prefs.edit().putBoolean(KEY_CA_PAUSED, false).apply(); return }
+        if (d.setControlCommand(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG, true)) {
+            prefs.edit().putBoolean(KEY_CA_PAUSED, false).apply()
+            Log.i(TAG, "Conversation Awareness restored")
+        }
     }
 
     private fun stopStream(reason: String, sendStop: Boolean) {
@@ -407,6 +437,7 @@ class HiResMicManager(private val context: Context) {
                 .onSuccess { A2dpStreamRestart.afterMicStop(context, scope, ::callActive) }
                 .onFailure { Log.w(TAG, "STOP failed", it) }
         }
+        resumeConversationAwareness(device)
         collectJob?.cancel(); collectJob = null
         workerRunning = false
         worker?.join(1000); worker = null
