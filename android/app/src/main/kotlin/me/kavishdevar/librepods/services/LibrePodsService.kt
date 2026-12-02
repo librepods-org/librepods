@@ -318,6 +318,48 @@ class LibrePodsService: Service() {
         }
     }
 
+    /**
+     * LibrePods turns Media audio / Phone calls off (connection policy FORBIDDEN) when the buds come out and back on
+     * only on a "not worn -> worn" change. After a restart the cached ear state can already say "worn", so that change
+     * never comes and the profiles stay off: Android's Bluetooth menu then can't connect the AirPods either. So, a few
+     * seconds after AACP connects (once a fresh ear state has arrived), re-allow them if the buds are worn.
+     */
+    private fun ensureAudioProfilesAllowed(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            delay(3_000)
+            if (device.connectionState.value != ConnectionState.CONNECTED) return@launch
+            if (earPresenceOf(device.state.value.componentState) == EarPresence.NONE) return@launch
+            if (isAutoConnectPaused(device.macAddress, "profile check")) return@launch
+            val proxy = a2dpProxy ?: return@launch
+            val policy = runCatching {
+                proxy.javaClass.getMethod("getConnectionPolicy", BluetoothDevice::class.java)
+                    .invoke(proxy, device.bluetoothDevice) as Int
+            }.getOrNull() ?: return@launch
+            if (policy != 0) return@launch // CONNECTION_POLICY_FORBIDDEN (hidden constant)
+            Log.i(TAG, "Buds are worn but Media audio is off for ${device.macAddress.toRedactedString()} (left over from taking them out); turning it back on")
+            audioReleasedByLibrePods.remove(device.macAddress)
+            device.enableAudio()
+            device.connectA2dp()
+        }
+    }
+
+    /** Sets A2DP and HFP back to ALLOWED if they're FORBIDDEN (what [Device.disableAudio] leaves behind). */
+    private fun restoreAudioProfilePolicies(bluetoothDevice: BluetoothDevice, why: String) {
+        val restored = listOfNotNull(a2dpProxy, headsetProxy).filter { proxy ->
+            runCatching {
+                val cls = proxy.javaClass
+                val policy = cls.getMethod("getConnectionPolicy", BluetoothDevice::class.java).invoke(proxy, bluetoothDevice) as Int
+                if (policy == 0) {
+                    cls.getMethod("setConnectionPolicy", BluetoothDevice::class.java, Int::class.java).invoke(proxy, bluetoothDevice, 100)
+                    true
+                } else false
+            }.getOrDefault(false)
+        }
+        if (restored.isNotEmpty()) {
+            Log.i(TAG, "Turned Media audio / Phone calls back on for ${MacAddress(bluetoothDevice.address).toRedactedString()} ($why)")
+        }
+    }
+
     private fun isAutoConnectPaused(mac: MacAddress, what: String): Boolean {
         if (mac !in manuallyDisconnected) return false
         Log.i(TAG, "Not auto-connecting ${mac.toRedactedString()} ($what): it was disconnected manually")
@@ -1283,6 +1325,11 @@ class LibrePodsService: Service() {
     private fun attachToDevicesWithAudio() {
         val adapter = getSystemService(BluetoothManager::class.java).adapter ?: return
         val aacpUuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
+        // Media audio / Phone calls left off from a previous run (buds were out when the app or phone restarted):
+        // with them off, Android can't connect the AirPods and LibrePods doesn't attach either.
+        adapter.bondedDevices
+            .filter { it.uuids?.contains(aacpUuid) == true }
+            .forEach { restoreAudioProfilePolicies(it, "startup") }
         adapter.bondedDevices
             .filter { it.uuids?.contains(aacpUuid) == true && isAudioConnected(it) == true }
             .forEach { onDeviceConnected(it) }
@@ -1530,8 +1577,15 @@ class LibrePodsService: Service() {
                     if (device is AppleDevice) {
                         if (state == ConnectionState.CONNECTED) {
                             broadcastColorOsBattery(device)
+                            ensureAudioProfilesAllowed(device)
                         } else if (previousConnectionState == ConnectionState.CONNECTED) {
                             broadcastColorOsBattery(device, disconnected = true)
+                            // Turning the profiles off is only meant for this connection (buds out of the ears);
+                            // left off, the next connection can't bring audio up on its own.
+                            if (device.macAddress in audioReleasedByLibrePods) {
+                                audioReleasedByLibrePods.remove(device.macAddress)
+                                restoreAudioProfilePolicies(device.bluetoothDevice, "disconnected")
+                            }
                         }
                     }
                 }
