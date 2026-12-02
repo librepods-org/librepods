@@ -483,7 +483,6 @@ class LibrePodsService: Service() {
             instance = null
         }
         runCatching { unregisterReceiver(hiResDebugReceiver) }
-        hiResMicProbe.stop()
         hiResMic.release()
         pendingAudioReleaseChecks.values.forEach { it.cancel() }
         pendingAudioReleaseChecks.clear()
@@ -823,8 +822,7 @@ class LibrePodsService: Service() {
         }
     }
 
-    // --- Research: hi-res mic probe (branch research/hires-mic) -------------------------
-    private val hiResMicProbe by lazy { HiResMicProbe(this) }
+    // --- Hi-res mic (AACP 0x58) -------------------------------------------------------
     private val hiResMic by lazy { HiResMicManager(this) }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -852,23 +850,6 @@ class LibrePodsService: Service() {
     private val hiResDebugReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                "me.kavishdevar.librepods.debug.HIRES_START" -> {
-                    val device = devices.value.values.filterIsInstance<AppleDevice>()
-                        .firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
-                    if (device == null) {
-                        Log.w("HiResMicProbe", "no connected AirPods")
-                        return
-                    }
-                    hiResMicProbe.start(
-                        device,
-                        inject = intent.getBooleanExtra("inject", false),
-                        injectRate = intent.getIntExtra("injectRate", 64_000),
-                        ascRate = intent.getIntExtra("ascRate", 64_000),
-                        gainDb = intent.getIntExtra("gainDb", 0).toDouble(),
-                        useAgc = intent.getBooleanExtra("agc", true)
-                    )
-                }
-                "me.kavishdevar.librepods.debug.HIRES_STOP" -> hiResMicProbe.stop()
                 "me.kavishdevar.librepods.debug.HIRES_ENABLE" ->
                     getSharedPreferences(HiResMicManager.PREFS, MODE_PRIVATE).edit()
                         .putBoolean(HiResMicManager.KEY_ENABLED, intent.getBooleanExtra("enabled", false)).apply()
@@ -877,7 +858,7 @@ class LibrePodsService: Service() {
                     val device = devices.value.values.filterIsInstance<AppleDevice>()
                         .firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
                     if (device == null) {
-                        Log.w("HiResMicProbe", "no connected AirPods")
+                        Log.w("LibrePodsDebug", "no connected AirPods")
                         return
                     }
                     if (intent.action!!.endsWith("AACP_CONTROL")) {
@@ -885,30 +866,28 @@ class LibrePodsService: Service() {
                         val value = intent.getIntExtra("value", -1)
                         if (id < 0 || value < 0) return
                         val sent = device.aacp.sendControlCommand(id.toByte(), value)
-                        Log.i("HiResMicProbe", "control 0x${"%02X".format(id)} = $value sent=$sent")
+                        Log.i("LibrePodsDebug", "control 0x${"%02X".format(id)} = $value sent=$sent")
                     } else {
                         val st = device.state.value
                         val wanted = listOf(0x01, 0x0D, 0x28)
                         st.controlStates.forEach { (k, v) ->
                             if (k.value.toInt() in wanted) {
-                                Log.i("HiResMicProbe", "state ${k.name} (0x${"%02X".format(k.value)}) = ${v.joinToString(" ") { "%02X".format(it) }}")
+                                Log.i("LibrePodsDebug", "state ${k.name} (0x${"%02X".format(k.value)}) = ${v.joinToString(" ") { "%02X".format(it) }}")
                             }
                         }
-                        Log.i("HiResMicProbe", "state components = ${st.componentState}")
+                        Log.i("LibrePodsDebug", "state components = ${st.componentState}")
                     }
                 }
-                "me.kavishdevar.librepods.debug.INJECT_TONE" ->
-                    hiResMicProbe.injectToneSelfTest(intent.getIntExtra("seconds", 6))
                 "me.kavishdevar.librepods.debug.A2DP_SUSPEND_CYCLE" -> {
                     // Research: AVDTP suspend/start without disconnecting (librepods PR #888, wpods).
                     val gapMs = intent.getIntExtra("gapMs", 400).toLong()
                     val am = getSystemService(AUDIO_SERVICE) as AudioManager
                     CoroutineScope(Dispatchers.Main).launch {
                         am.setParameters("A2dpSuspended=true")
-                        Log.i("HiResMicProbe", "A2dpSuspended=true")
+                        Log.i("LibrePodsDebug", "A2dpSuspended=true")
                         delay(gapMs)
                         am.setParameters("A2dpSuspended=false")
-                        Log.i("HiResMicProbe", "A2dpSuspended=false after ${gapMs} ms")
+                        Log.i("LibrePodsDebug", "A2dpSuspended=false after ${gapMs} ms")
                     }
                 }
             }
@@ -917,9 +896,6 @@ class LibrePodsService: Service() {
 
     private fun registerHiResDebugReceiver() {
         val filter = IntentFilter().apply {
-            addAction("me.kavishdevar.librepods.debug.HIRES_START")
-            addAction("me.kavishdevar.librepods.debug.HIRES_STOP")
-            addAction("me.kavishdevar.librepods.debug.INJECT_TONE")
             addAction("me.kavishdevar.librepods.debug.AACP_CONTROL")
             addAction("me.kavishdevar.librepods.debug.DUMP_STATE")
             addAction("me.kavishdevar.librepods.debug.HIRES_ENABLE")

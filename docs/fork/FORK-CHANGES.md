@@ -49,6 +49,15 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
 - **Bluetooth toggle recovery (`96258bd`):**
   - Listens to `BluetoothAdapter.ACTION_STATE_CHANGED` (`STATE_ON` / `STATE_OFF`) in `LibrePodsService` to re-register audio profile proxies and restart BLE scanning after toggling Bluetooth.
 
+## AirPods Hi-Res Mic (AACP `0x58`, experimental, off by default)
+- **System-wide hi-res AirPods mic without the call link:**
+  - *Microphone → Research → Hi-res mic (test)* turns it on. While the AirPods are worn, LibrePods starts the AirPods' AAC-ELD mic stream (64 kHz mono, same as iOS's studio mic stream) when an app records, decodes it with MediaCodec and injects it at 48 kHz through a remote-submix `AudioMix`, so recorders get it as their mic and music keeps playing in stereo over A2DP (no HFP/SCO).
+  - *Only apps that ask for the Bluetooth mic* (on by default): other apps keep the phone mic. Assistants that would open the Bluetooth call link (`startVoiceRecognition`) get the hi-res mic instead, through the LSPosed hook in `com.android.bluetooth`, which needs a Bluetooth restart to load.
+  - The stream stays up 10 s after the last recorder stops, then stops.
+- **Safety:** the stream stays off while any call or Bluetooth call link is active or opening (sending `0x58` during SCO setup crashed the AirPods). After STOP, a short AVDTP suspend/start (`A2dpSuspended`) fixes the quiet right bud instead of upstream's A2DP reconnect, which paused media apps.
+- **Audio quality fixes:** frames are delivered in arrival order (upstream sent 5–9 % out of order, which sounded robotic; upstream PR `#957`). Injection runs at 48 kHz because the remote submix falls back to 8 kHz at 64 kHz. A queue with blocking writes stops audio from being dropped, and the playback rate is steered by the queue level so clock drift neither drains nor overfills it.
+- Debug (adb only, needs `DUMP`): `debug.HIRES_ENABLE`, `debug.AACP_CONTROL`, `debug.DUMP_STATE`, `debug.A2DP_SUSPEND_CYCLE` broadcasts; `cacheDir/hires_dump_on` saves every audio stage of a session.
+
 ## ColorOS 17 Native Battery Integration
 - **Native Status Bar & Bluetooth Settings battery injection (`96258bd`):**
   - Hooks `RemoteDevices` → `OplusRemoteDevicesExtImpl` inside `com.android.bluetooth` via LSPosed to feed live AirPods battery into ColorOS's native Status Bar Bluetooth battery bar and `In use. Battery: XX %` subtitle in Bluetooth Settings.
