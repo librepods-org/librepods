@@ -107,12 +107,26 @@ class HiResMicManager(private val context: Context) {
         }
     }
 
+    // Calls: once Android opens the Bluetooth call link (HFP/SCO) the AirPods ignore the 0x58 stream,
+    // and 0x58 START/STOP sent during a call was followed by the AirPods dropping the whole connection
+    // when the next call opened SCO (2026-12-02 17:49). So stay disarmed while a call is set up.
+    private val modeListener = AudioManager.OnModeChangedListener { reconcile() }
+    private val commDeviceListener = AudioManager.OnCommunicationDeviceChangedListener { reconcile() }
+
+    private fun callActive(): Boolean =
+        am.mode != AudioManager.MODE_NORMAL ||
+            am.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        am.addOnModeChangedListener(context.mainExecutor, modeListener)
+        am.addOnCommunicationDeviceChangedListener(context.mainExecutor, commDeviceListener)
     }
 
     fun release() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        runCatching { am.removeOnModeChangedListener(modeListener) }
+        runCatching { am.removeOnCommunicationDeviceChangedListener(commDeviceListener) }
         synchronized(this) { disarm("service destroyed") }
     }
 
@@ -130,9 +144,17 @@ class HiResMicManager(private val context: Context) {
 
     @Synchronized
     private fun reconcile() {
-        val shouldArm = enabled && device != null && worn
+        val inCall = callActive()
+        val shouldArm = enabled && device != null && worn && !inCall
         if (shouldArm && policy == null) arm()
-        if (!shouldArm && policy != null) disarm(if (!enabled) "disabled" else if (device == null) "disconnected" else "not worn")
+        if (!shouldArm && policy != null) disarm(
+            when {
+                !enabled -> "disabled"
+                device == null -> "disconnected"
+                !worn -> "not worn"
+                else -> "call (mode ${am.mode})"
+            }
+        )
         if (policy != null) onRecorders(am.activeRecordingConfigurations)
     }
 
@@ -216,7 +238,9 @@ class HiResMicManager(private val context: Context) {
             val desc = ours.map { "src${it.clientAudioSource}@${deviceName(it.audioDevice)}" }
             if (ours.isNotEmpty()) {
                 stopJob?.cancel(); stopJob = null
-                if (!streaming) {
+                if (!streaming && restarts >= MAX_RESTARTS) {
+                    Log.i(TAG, "recorders: $desc; AirPods sent no audio earlier, staying on the phone mic")
+                } else if (!streaming) {
                     Log.i(TAG, "recorder(s) started: $desc; starting stream")
                     startStream()
                 } else {
@@ -354,9 +378,10 @@ class HiResMicManager(private val context: Context) {
 
     private fun onStall() {
         synchronized(this) {
-            if (!streaming || !worn || device == null) return
+            if (!streaming || !worn || device == null || callActive()) return
             if (restarts >= MAX_RESTARTS) {
                 Log.w(TAG, "no audio from the AirPods; giving up after $restarts restarts until the ear state changes")
+                stopStream("no audio", sendStop = true)
                 return
             }
             if (!recordersActive()) return
