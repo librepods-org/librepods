@@ -997,13 +997,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
             override fun onOwnershipChangeReceived(owns: Boolean) {
                 if (!owns) {
-                    MediaController.recentlyLostOwnership = true
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        MediaController.recentlyLostOwnership = false
-                    }, 3000)
                     Log.d(TAG, "ownership lost")
-                    MediaController.sendPause(force = true)
-                    MediaController.pausedForOtherDevice = true
+                    MediaController.onOwnershipLost()
                     otherDeviceTookOver = true
                     disconnectAudio(
                         this@AirPodsService, device
