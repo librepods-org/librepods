@@ -39,6 +39,7 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
 - **Manual disconnects are respected:**
   - Disconnecting the AirPods from Android's Bluetooth menu (or LibrePods' own Disconnect) was undone within ~10 s by auto-connect (*connect on media*, *always connect when nearby*), because the only guard was a 5 s window after `lastDisconnected`.
   - When A2DP goes through `STATE_DISCONNECTING` (this phone asked for the disconnect) and LibrePods didn't release the audio itself, the device is added to `manuallyDisconnected`. Remote drops (case, out of range) go straight to `DISCONNECTED` and aren't flagged.
+  - A drop by the AirPods themselves (e.g. a firmware crash) can still show `STATE_DISCONNECTING`, but only after the ACL is already down. A `DISCONNECTING` within 5 s of the ACL dropping isn't flagged, so auto-connect brings them back.
   - While flagged, the media/call takeover, nearby auto-connect, media-start A2DP recovery and ear-detection reconnect skip the device. The flag clears when its audio connects again, the case lid closes, or Bluetooth turns off.
 - **`RenamePacket` & `RenameScreen` fix (`4ca583a`):**
   - Fixed 16-bit LE length and UTF-8 byte-length encoding in `RenamePacket` (prevented AirPods firmware crashes/reboots when opening the Rename screen).

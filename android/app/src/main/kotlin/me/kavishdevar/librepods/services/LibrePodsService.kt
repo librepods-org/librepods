@@ -120,6 +120,7 @@ class LibrePodsService: Service() {
 
         // Sleep detection can repeat while the wearer stays asleep; pause at most this often.
         private const val SLEEP_PAUSE_COOLDOWN_MS = 5 * 60_000L
+        private const val ACL_DROP_WINDOW_MS = 5_000L
 
         @Volatile
         var instance: LibrePodsService? = null
@@ -218,6 +219,10 @@ class LibrePodsService: Service() {
     // lid closes, or Bluetooth restarts.
     private val manuallyDisconnected: MutableSet<MacAddress> =
         Collections.synchronizedSet(mutableSetOf())
+
+    // When the AirPods drop the link themselves (crash, out of range), the ACL goes down first and
+    // Android reports A2DP DISCONNECTING afterwards; that must not count as a manual disconnect.
+    private val aclDroppedAt = ConcurrentHashMap<MacAddress, Long>()
 
     private val pendingAudioReleaseChecks = ConcurrentHashMap<MacAddress, Job>()
 
@@ -1027,6 +1032,7 @@ class LibrePodsService: Service() {
     }
 
     private fun onDeviceDisconnected(mac: MacAddress) {
+        aclDroppedAt[mac] = SystemClock.elapsedRealtime()
         audioYieldedToOtherDevice.remove(mac)
         audioDisconnectingDevices.remove(mac)
         audioReleasedByLibrePods.remove(mac)
@@ -1106,6 +1112,7 @@ class LibrePodsService: Service() {
             if (bluetoothDevice != null) {
                 when (action) {
                     BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        aclDroppedAt.remove(MacAddress(bluetoothDevice.address))
                         if (bluetoothDevice.uuids == null) {
                             bluetoothDevice.fetchUuidsWithSdp()
                         } else {
@@ -1216,7 +1223,10 @@ class LibrePodsService: Service() {
                 if (mac !in audioReleasedByLibrePods) {
                     audioDisconnectingDevices.add(mac)
                     cancelPendingA2dpReceiver(mac)
-                    if (isA2dp && devices.value[mac] is AppleDevice && manuallyDisconnected.add(mac)) {
+                    val aclDropped = aclDroppedAt[mac]?.let { SystemClock.elapsedRealtime() - it < ACL_DROP_WINDOW_MS } == true
+                    if (isA2dp && aclDropped) {
+                        Log.i(TAG, "A2DP for ${mac.toRedactedString()} is disconnecting after the link already dropped; not a manual disconnect")
+                    } else if (isA2dp && devices.value[mac] is AppleDevice && manuallyDisconnected.add(mac)) {
                         Log.i(TAG, "A2DP for ${mac.toRedactedString()} is being disconnected on this phone outside LibrePods; pausing auto-connect")
                     }
                 }
