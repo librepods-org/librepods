@@ -357,9 +357,13 @@ class HiResMicManager(private val context: Context) {
                     Log.i(TAG, "recorders: $desc; stream start pending")
                 } else {
                     Log.i(TAG, "recorders: $desc")
+                    // A recorder came back during the linger: pause Conversation Awareness again.
+                    device?.let { pauseConversationAwareness(it) }
                 }
             } else if (streaming && stopJob == null) {
                 Log.i(TAG, "no recorders left; stopping stream in ${LINGER_MS / 1000}s unless one comes back")
+                // Nobody is talking into the mic any more, so Conversation Awareness can work again during the linger.
+                resumeConversationAwareness(device)
                 stopJob = scope.launch {
                     delay(LINGER_MS)
                     synchronized(this@HiResMicManager) {
