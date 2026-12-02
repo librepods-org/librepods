@@ -59,7 +59,7 @@ class HiResMicManager(private val context: Context) {
         private const val SAMPLE_RATE = 64_000
         // The remote submix only takes up to 48 kHz; at 64 kHz it fell back to 8 kHz (phone-call bandwidth).
         private const val INJECT_RATE = 48_000
-        private const val LINGER_MS = 60_000L
+        private const val LINGER_MS = 10_000L
         private const val STALL_MS = 2_000L
         private const val START_DELAY_MS = 600L
         private const val MAX_RESTARTS = 3
