@@ -485,6 +485,25 @@ class AACPManager(private val device: AppleDevice) {
                 }
             }
 
+            MessageOpcode.SLEEP_DETECTION_UPDATE -> {
+                val payload = packet.copyOfRange(6, packet.size)
+                val payloadHex = payload.joinToString(" ") { "%02X".format(it) }
+                Log.i(TAG, "Sleep detection update: $payloadHex")
+
+                CoroutineScope(Dispatchers.IO).launch {
+                    device.emitEvent(AppleEvent.SleepDetected(payloadHex))
+                }
+
+                device.updateState {
+                    it.copy(
+                        aacpPackets = it.aacpPackets + AACPPacket.createUnknownPacket(
+                            opcode = MessageOpcode.SLEEP_DETECTION_UPDATE,
+                            payload = payload
+                        )
+                    )
+                }
+            }
+
             MessageOpcode.AUDIO_SOURCE -> {
                 try {
                     val packet = AudioSourcePacket.parse(packet)

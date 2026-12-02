@@ -30,6 +30,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.ParcelUuid
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.ext.SdkExtensions
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -116,6 +117,9 @@ class LibrePodsService: Service() {
         // Wait this long after the screen turns off before slowing the BLE scan, so glancing
         // at the phone doesn't restart the scan twice (Android limits scan starts).
         private const val BLE_LOW_POWER_DELAY_MS = 30_000L
+
+        // Sleep detection can repeat while the wearer stays asleep; pause at most this often.
+        private const val SLEEP_PAUSE_COOLDOWN_MS = 5 * 60_000L
 
         @Volatile
         var instance: LibrePodsService? = null
@@ -956,12 +960,71 @@ class LibrePodsService: Service() {
                             reversed = event.reverseTapped
                         )
                     }
+                    is me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent.SleepDetected -> {
+                        onSleepDetected(device)
+                    }
                     else -> {}
                 }
             }
         }
     }
 
+    private val lastSleepPauseAt = mutableMapOf<MacAddress, Long>()
+
+    // "Pause media when falling asleep": the AirPods only report it, the host pauses.
+    // Pause only what plays on these AirPods, so a pair asleep elsewhere can't stop this phone.
+    private fun onSleepDetected(device: AppleDevice) {
+        val mac = device.macAddress
+        val name = mac.toRedactedString()
+        val enabled = device.state.value.controlStates[ControlCommandIdentifier.SLEEP_DETECTION_CONFIG]
+            ?.getOrNull(0)?.toInt()
+        if (enabled == 0x02) {
+            Log.i(TAG, "Sleep detected on $name, but the setting is off; not pausing")
+            return
+        }
+        if (device.connectionState.value != ConnectionState.CONNECTED) {
+            Log.i(TAG, "Sleep detected on $name while not connected; not pausing")
+            return
+        }
+        val audioManager = getSystemService(AudioManager::class.java) ?: return
+        if (!audioManager.isMusicActive) {
+            Log.i(TAG, "Sleep detected on $name; nothing is playing")
+            return
+        }
+        if (!isMediaRoutedTo(device)) {
+            Log.i(TAG, "Sleep detected on $name, but media isn't playing on them; not pausing")
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val last = synchronized(lastSleepPauseAt) { lastSleepPauseAt[mac] }
+        if (last != null && now - last < SLEEP_PAUSE_COOLDOWN_MS) {
+            Log.i(TAG, "Sleep detected on $name again within ${SLEEP_PAUSE_COOLDOWN_MS / 60_000} min; not pausing")
+            return
+        }
+        synchronized(lastSleepPauseAt) { lastSleepPauseAt[mac] = now }
+        Log.i(TAG, "Sleep detected on $name; pausing media")
+        MediaController.pauseForSleep()
+    }
+
+    private fun isMediaRoutedTo(device: AppleDevice): Boolean {
+        val audioManager = getSystemService(AudioManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return try {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                audioManager.getAudioDevicesForAttributes(attrs).any {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
+                        it.address.equals(device.macAddress.value, ignoreCase = true)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "getAudioDevicesForAttributes failed", e)
+                false
+            }
+        }
+        return hasActiveA2dpDevice() && !isMediaRoutedToSpeaker()
+    }
 
     private fun onDeviceDisconnected(mac: MacAddress) {
         audioYieldedToOtherDevice.remove(mac)

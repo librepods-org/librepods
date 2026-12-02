@@ -236,7 +236,22 @@ object MediaController {
         recentlyLostOwnership = true
         lastKnownIsMusicActive = false
         handler.postDelayed({ recentlyLostOwnership = false }, 1500L)
-        // Pause any actively playing MediaSession directly (more reliable than KEYCODE_MEDIA_PAUSE)
+        pauseEverything()
+        iPausedTheMedia = false
+    }
+
+    /**
+     * Pauses playback because the AirPods report the wearer fell asleep. Nothing resumes it
+     * later: putting a pod back in shouldn't restart the music.
+     */
+    fun pauseForSleep() {
+        pauseEverything()
+        iPausedTheMedia = false
+    }
+
+    // Pauses every playing MediaSession directly (more reliable than KEYCODE_MEDIA_PAUSE),
+    // falling back to the media key when there's no session to pause.
+    private fun pauseEverything() {
         val ctx = appContext
         var pausedViaSession = false
         if (ctx != null) {
@@ -260,7 +275,6 @@ object MediaController {
         if (!pausedViaSession) {
             sendPause(force = true)
         }
-        iPausedTheMedia = false
     }
 
     fun initialize(

@@ -26,6 +26,8 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - While the slower scan runs (and for 10 s after), a device stays "nearby" for 15 s without adverts instead of 5 s, so it doesn't flicker away between scan windows and trigger reconnect logic.
   - The saved scan mode and report delay are now applied when the service starts, with a single scan restart. Before, the scanner kept its built-in defaults until a setting changed while the service was running.
   - Scan failures (`onScanFailed`) are logged.
+- **"Pause media when falling asleep" works:**
+  - The AirPods report sleep with AACP opcode `0x57` and leave pausing to the host. LibrePods now handles it: it pauses media when the setting is on, the AirPods are connected and media is playing on them (not on another output), at most once per 5 minutes, and nothing resumes playback afterwards. Payload format from CAPod (`d4rken-org/capod#547`).
 - **AACP / `AppleDevice` lifecycle hardening (`065fe28`):**
   - Serialized `AACPManager` socket teardown and guarded immediate EOF vs. `CONNECTED`.
   - Scoped ATT reads/polling in `AppleDevice` to a per-connection `CoroutineScope`.
