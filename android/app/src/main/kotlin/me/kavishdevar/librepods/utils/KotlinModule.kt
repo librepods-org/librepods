@@ -22,6 +22,9 @@ private const val TAG = "LibrePodsHook"
 const val ACTION_INJECT_COLOROS_BATTERY = "me.kavishdevar.librepods.ACTION_INJECT_COLOROS_BATTERY"
 const val EXTRA_COLOROS_BATTERY_MAC = "mac"
 const val EXTRA_COLOROS_BATTERY_ARRAY = "battery"
+/** Remote pref: refuse assistant SCO for AirPods so the assistant records through the hi-res mic path. */
+const val PREF_HIRES_BLOCK_SCO = "hires_block_sco"
+private const val AACP_UUID = "74ec2172-0bad-4d01-8f77-997b2be0722a"
 
 @SuppressLint("DiscouragedApi", "PrivateApi")
 class KotlinModule: XposedModule() {
@@ -79,6 +82,7 @@ class KotlinModule: XposedModule() {
                     log(Log.INFO, TAG, "Native library loaded successfully")
 
                     hookColorOsBluetoothBattery(param)
+                    hookHiResScoBlock(param)
                 }
             } catch (e: Exception) {
                 log(Log.ERROR, TAG, "Failed to load native library: ${e.message}")
@@ -105,6 +109,40 @@ class KotlinModule: XposedModule() {
      * classloader from there. Safely no-ops on non-ColorOS ROMs.
      */
     private val colorOsHooksInstalled = AtomicBoolean(false)
+
+    // Research (hi-res mic): assistants like Gemini call HeadsetService.startVoiceRecognition, which opens
+    // the HFP call link (SCO) and puts the AirPods in call mode. While LibrePods' hi-res mic is on, refuse it
+    // for AirPods so the assistant records through the normal mic path, which LibrePods feeds with the
+    // AirPods' hi-res stream. Cellular calls (connectAudio) and VoIP (startScoUsingVirtualVoiceCall) are untouched.
+    private fun hookHiResScoBlock(param: PackageLoadedParam) {
+        val cls = try {
+            Class.forName("com.android.bluetooth.hfp.HeadsetService", false, param.defaultClassLoader)
+        } catch (_: ClassNotFoundException) {
+            log(Log.INFO, TAG, "HeadsetService not found; skipping hi-res SCO hook")
+            return
+        }
+        try {
+            val m = cls.getDeclaredMethod("startVoiceRecognition", BluetoothDevice::class.java)
+            hook(m).intercept { chain ->
+                val device = chain.args.getOrNull(0) as? BluetoothDevice
+                val block = runCatching {
+                    getRemotePreferences("me.kavishdevar.librepods").getBoolean(PREF_HIRES_BLOCK_SCO, false)
+                }.getOrDefault(false)
+                val airPods = device != null && runCatching {
+                    device.uuids?.any { it.uuid.toString().equals(AACP_UUID, ignoreCase = true) } == true
+                }.getOrDefault(false)
+                if (block && airPods) {
+                    log(Log.INFO, TAG, "hi-res mic: refused startVoiceRecognition for AirPods; the assistant keeps the normal mic path")
+                    false
+                } else {
+                    chain.proceed()
+                }
+            }
+            log(Log.INFO, TAG, "Hooked HeadsetService.startVoiceRecognition for the hi-res mic")
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "Failed to hook startVoiceRecognition: ${e.message}")
+        }
+    }
 
     private fun hookColorOsBluetoothBattery(param: PackageLoadedParam) {
         val cl = param.defaultClassLoader

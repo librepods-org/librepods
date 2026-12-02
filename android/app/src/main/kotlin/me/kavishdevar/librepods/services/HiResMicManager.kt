@@ -171,8 +171,30 @@ class HiResMicManager(private val context: Context) {
         reconcile()
     }
 
+    // Tell the Xposed module (Bluetooth process) whether to refuse assistant SCO for the AirPods.
+    private var syncedBlockSco: Boolean? = null
+    private var syncRetryJob: Job? = null
+    private fun syncModulePref() {
+        if (syncedBlockSco == enabled) return
+        val pref = me.kavishdevar.librepods.data.xposed.XposedRemotePrefImpl()
+        if (!pref.isAvailable()) {
+            // The Xposed service binds a moment after the app starts; try again shortly.
+            if (syncRetryJob?.isActive != true) syncRetryJob = scope.launch {
+                repeat(30) {
+                    delay(2_000)
+                    if (pref.isAvailable()) { synchronized(this@HiResMicManager) { syncModulePref() }; return@launch }
+                }
+            }
+            return
+        }
+        runCatching { pref.putBoolean(me.kavishdevar.librepods.utils.PREF_HIRES_BLOCK_SCO, enabled) }
+            .onSuccess { syncedBlockSco = enabled; Log.i(TAG, "module: block assistant SCO = $enabled") }
+            .onFailure { Log.w(TAG, "module pref sync failed", it) }
+    }
+
     @Synchronized
     private fun reconcile() {
+        syncModulePref()
         val inCall = callActive()
         val shouldArm = enabled && device != null && worn && !inCall
         if (shouldArm && policy == null) arm()
