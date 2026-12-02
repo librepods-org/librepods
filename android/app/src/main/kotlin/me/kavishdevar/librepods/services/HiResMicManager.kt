@@ -57,6 +57,8 @@ class HiResMicManager(private val context: Context) {
         const val KEY_ONLY_BT_APPS = "only_bt_apps"
         private const val REDIRECT_WINDOW_MS = 10_000L
         private const val SAMPLE_RATE = 64_000
+        // The remote submix only takes up to 48 kHz; at 64 kHz it fell back to 8 kHz (phone-call bandwidth).
+        private const val INJECT_RATE = 48_000
         private const val LINGER_MS = 60_000L
         private const val STALL_MS = 2_000L
         private const val START_DELAY_MS = 600L
@@ -73,7 +75,6 @@ class HiResMicManager(private val context: Context) {
         // Only pad real outages. AUs arrive in bursts, so padding short gaps chops speech
         // ("robotic" voice, 28 dropouts/s in Standard recording 16). AudioFlinger drops an
         // underrunning track after ~500 ms, so padding after 150 ms is early enough.
-        private const val GAP_FILL_MS = 150L
     }
 
     private val am = context.getSystemService(AudioManager::class.java)
@@ -265,7 +266,7 @@ class HiResMicManager(private val context: Context) {
             }
             val rule = ruleBuilderCls.getMethod("build").invoke(rb)
             val format = AudioFormat.Builder()
-                .setSampleRate(SAMPLE_RATE)
+                .setSampleRate(INJECT_RATE)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .build()
@@ -390,8 +391,10 @@ class HiResMicManager(private val context: Context) {
         workerRunning = true
         worker = Thread({ decodeLoop() }, "HiResMic").also { it.start() }
         streaming = true
-        val sent = d.requestMicrophoneStream()
-        Log.i(TAG, "stream START sent=$sent")
+        // Debug: cacheDir/hires_codec holds a codec ID to request instead of 130 (0x82).
+        val codec = runCatching { java.io.File(context.cacheDir, "hires_codec").readText().trim().toInt() }.getOrDefault(0x82)
+        val sent = d.requestMicrophoneStream(codec)
+        Log.i(TAG, "stream START sent=$sent codec=$codec")
     }
 
     private fun stopStream(reason: String, sendStop: Boolean) {
@@ -407,7 +410,7 @@ class HiResMicManager(private val context: Context) {
         collectJob?.cancel(); collectJob = null
         workerRunning = false
         worker?.join(1000); worker = null
-        runCatching { track?.pause(); track?.flush() }
+        runCatching { track?.pause(); track?.flush(); track?.playbackRate = INJECT_RATE }
         streaming = false
         Log.i(TAG, "stream STOP ($reason, sent=$sendStop)")
     }
@@ -429,21 +432,17 @@ class HiResMicManager(private val context: Context) {
             var pts = 0L
             var lastLog = System.currentTimeMillis()
             var aus = 0
-            var lastWriteAt = System.currentTimeMillis()
-            val startedAt = lastWriteAt
-            var injecting = false
-            val silence = ByteArray((SAMPLE_RATE / 1000 * 100 * 2).toInt())
-            while (workerRunning) {
-                val au = queue.poll(POLL_MS, TimeUnit.MILLISECONDS)
-                if (au != null) {
-                    val i = codec.dequeueInputBuffer(20_000)
-                    if (i >= 0) {
-                        codec.getInputBuffer(i)!!.apply { clear(); put(au) }
-                        codec.queueInputBuffer(i, 0, au.size, pts, 0)
-                        pts += 7_500
-                        aus++
-                    }
+            val startedAt = System.currentTimeMillis()
+            val resampler = Resampler64To48()
+            val injector = track?.let { t ->
+                HiResInjector(t, INJECT_RATE) {
+                    Log.i(TAG, "first AirPods audio after ${System.currentTimeMillis() - startedAt} ms " +
+                        "(capacity ${t.bufferCapacityInFrames * 1000 / INJECT_RATE} ms); recorders move to the AirPods mic")
                 }
+            }
+            var lostAus = 0
+            val dump = StageDump.openIfEnabled(context.cacheDir)
+            fun drainOutput() {
                 while (true) {
                     val o = codec.dequeueOutputBuffer(info, 0)
                     if (o < 0) break
@@ -452,31 +451,49 @@ class HiResMicManager(private val context: Context) {
                     buf.position(info.offset); buf.get(pcm)
                     codec.releaseOutputBuffer(o, false)
                     meter.add(pcm)
+                    dump?.dec?.write(pcm)
                     agc.process(pcm)
-                    if (!injecting) {
-                        runCatching { track?.play() }
-                        injecting = true
-                        Log.i(TAG, "first AirPods audio after ${System.currentTimeMillis() - startedAt} ms; recorders move to the AirPods mic")
+                    dump?.agc?.write(pcm)
+                    val out = resampler.process(pcm)
+                    dump?.out?.write(out)
+                    injector?.offer(out)
+                }
+            }
+            try {
+                while (workerRunning) {
+                    val au = queue.poll(POLL_MS, TimeUnit.MILLISECONDS)
+                    if (au != null) {
+                        dump?.au(au)
+                        // Never drop an AU: if the decoder has no free input slot, drain output and retry.
+                        var i = codec.dequeueInputBuffer(5_000)
+                        var tries = 0
+                        while (i < 0 && tries < 20 && workerRunning) { drainOutput(); i = codec.dequeueInputBuffer(5_000); tries++ }
+                        if (i >= 0) {
+                            codec.getInputBuffer(i)!!.apply { clear(); put(au) }
+                            codec.queueInputBuffer(i, 0, au.size, pts, 0)
+                            pts += 7_500
+                            aus++
+                        } else {
+                            lostAus++
+                        }
                     }
-                    track?.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING)
-                    lastWriteAt = System.currentTimeMillis()
+                    drainOutput()
+                    val now = System.currentTimeMillis()
+                    if (now - lastLog >= 1000) {
+                        Log.i(TAG, "level: ${meter.report()} agcGain=${"%.1f".format(agc.gainDb)} dB aus=$aus" +
+                            (injector?.let { " buf=${it.bufferedMs()}ms rate=${it.rate} trimmed=${it.trimmedFrames}" } ?: "") +
+                            if (lostAus > 0) " lostAus=$lostAus" else "")
+                        aus = 0
+                        lastLog = now
+                    }
+                    if (now - lastAuAt > STALL_MS) {
+                        lastAuAt = now
+                        scope.launch { onStall() }
+                    }
                 }
-                val now = System.currentTimeMillis()
-                // Keep the injector track (and so the submix input device) alive through real outages.
-                if (injecting && now - lastWriteAt >= GAP_FILL_MS) {
-                    val ms = (now - lastWriteAt).coerceAtMost(100L)
-                    track?.write(silence, 0, (ms * SAMPLE_RATE / 1000 * 2).toInt(), AudioTrack.WRITE_NON_BLOCKING)
-                    lastWriteAt = now
-                }
-                if (now - lastLog >= 1000) {
-                    Log.i(TAG, "level: ${meter.report()} agcGain=${"%.1f".format(agc.gainDb)} dB aus=$aus")
-                    aus = 0
-                    lastLog = now
-                }
-                if (now - lastAuAt > STALL_MS) {
-                    lastAuAt = now
-                    scope.launch { onStall() }
-                }
+            } finally {
+                injector?.stop()
+                dump?.close()
             }
         } catch (t: Throwable) {
             Log.e(TAG, "decode loop failed", t)
