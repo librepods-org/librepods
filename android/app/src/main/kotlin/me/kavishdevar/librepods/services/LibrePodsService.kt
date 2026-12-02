@@ -29,6 +29,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelUuid
+import android.os.PowerManager
 import android.os.ext.SdkExtensions
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -111,6 +112,10 @@ private const val PREF_SAVED_SPEAKER_VOLUME = "yielded_saved_speaker_volume"
 class LibrePodsService: Service() {
     companion object {
         const val PREF_NOTIFICATION_MODE_BUTTONS = "notification_mode_buttons"
+
+        // Wait this long after the screen turns off before slowing the BLE scan, so glancing
+        // at the phone doesn't restart the scan twice (Android limits scan starts).
+        private const val BLE_LOW_POWER_DELAY_MS = 30_000L
 
         @Volatile
         var instance: LibrePodsService? = null
@@ -362,6 +367,7 @@ class LibrePodsService: Service() {
         observeDynamicShortcuts()
 
         bleManager.start()
+        registerScreenReceiver()
 
         MediaController.initialize(
             audioManager = getSystemService(AudioManager::class.java),
@@ -470,6 +476,8 @@ class LibrePodsService: Service() {
         clearYieldedAudioStrategies()
         restoreSavedSpeakerVolumeIfOnSpeaker()
         runCatching { unregisterBluetoothReceivers() }
+        runCatching { unregisterReceiver(screenReceiver) }
+        bleLowPowerJob?.cancel()
         closeAudioProfileProxies()
         bleManager.stop()
         devices.value.values.filterIsInstance<AppleDevice>().forEach { it.closeAacp() }
@@ -954,6 +962,7 @@ class LibrePodsService: Service() {
         }
     }
 
+
     private fun onDeviceDisconnected(mac: MacAddress) {
         audioYieldedToOtherDevice.remove(mac)
         audioDisconnectingDevices.remove(mac)
@@ -1184,6 +1193,39 @@ class LibrePodsService: Service() {
         }
     }
 
+    private var bleLowPowerJob: Job? = null
+
+    // Slow the always-on BLE scan while the screen is off: nothing on screen needs fast
+    // updates then, and LOW_POWER still catches AirPods coming out of the case.
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent) {
+            onScreenInteractiveChanged(intent.action == Intent.ACTION_SCREEN_ON)
+        }
+    }
+
+    private fun onScreenInteractiveChanged(interactive: Boolean) {
+        bleLowPowerJob?.cancel()
+        bleLowPowerJob = null
+        if (interactive) {
+            bleManager.setScreenOff(false)
+        } else {
+            bleLowPowerJob = serviceCoroutineScope.launch {
+                delay(BLE_LOW_POWER_DELAY_MS)
+                bleManager.setScreenOff(true)
+            }
+        }
+    }
+
+    private fun registerScreenReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        onScreenInteractiveChanged(interactive)
+    }
+
     fun registerBluetoothReceivers() {
         val intentFilter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
@@ -1340,12 +1382,10 @@ class LibrePodsService: Service() {
 
         return serviceCoroutineScope.launch {
             appDataRepository.settings.collect { settings ->
-                if (oldAppSettings.bleReportDelay != settings.bleReportDelay) {
-                    bleManager.updateReportDelay(settings.bleReportDelay)
-                }
-                if (oldAppSettings.bleScanMode != settings.bleScanMode) {
-                    bleManager.updateScanMode(settings.bleScanMode)
-                }
+                // Applied on every emission, including the first: the scanner starts with
+                // built-in defaults, so comparing against the old settings alone never applied
+                // the saved values after a restart. It's a no-op when nothing changed.
+                bleManager.updateSettings(settings.bleScanMode, settings.bleReportDelay)
 
                 islandWindow.updateSettings(settings)
                 oldAppSettings = settings

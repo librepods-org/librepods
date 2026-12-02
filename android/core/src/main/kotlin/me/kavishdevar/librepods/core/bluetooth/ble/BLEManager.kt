@@ -54,6 +54,17 @@ class BLEManager(
         private const val MAX_CASE_DECRYPT_CACHE_SIZE = 128
         private const val MAX_REJECTED_MACS = 512
         private const val MAX_RPAS_PER_DEVICE = 16
+
+        // How long a device stays "nearby" without adverts. LOW_POWER scans only ~0.5 s of
+        // every 5 s, so allow longer then, and for a while after the screen turns back on,
+        // so devices don't flicker away and back between scan windows.
+        private const val SEEN_TIMEOUT_MS = 5_000L
+        private const val SEEN_TIMEOUT_LOW_POWER_MS = 15_000L
+        private const val LOW_POWER_GRACE_MS = 10_000L
+
+        // Batch results at least this long while the screen is off, so a pair advertising
+        // nearby (e.g. connected to another device) doesn't wake the phone several times a second.
+        private const val SCREEN_OFF_REPORT_DELAY_MS = 5_000L
     }
 
     private class CaseAdvertKey(val bytes: ByteArray) {
@@ -89,18 +100,36 @@ class BLEManager(
     private val lastSeenMap = mutableMapOf<MacAddress, Long>()
     private var connectionTimeoutJob: Job? = null
 
-    private val timeoutDuration = 5.seconds
+    // Set while the screen is off: the scan then runs in LOW_POWER mode (unless the user
+    // picked something even lower) and batches results for longer, since nothing on screen
+    // needs fast updates.
+    @Volatile
+    private var screenOff = false
+    @Volatile
+    private var screenOnSince = 0L
+
+    private fun effectiveScanMode(): Int =
+        if (screenOff && scanMode > ScanSettings.SCAN_MODE_LOW_POWER) ScanSettings.SCAN_MODE_LOW_POWER else scanMode
+
+    private fun effectiveReportDelay(): Long =
+        if (screenOff) maxOf(reportDelay, SCREEN_OFF_REPORT_DELAY_MS) else reportDelay
+
+    private fun seenTimeoutMs(): Long {
+        val recentlyLowPower = SystemClock.elapsedRealtime() - screenOnSince < LOW_POWER_GRACE_MS
+        return if (screenOff || recentlyLowPower) SEEN_TIMEOUT_LOW_POWER_MS else SEEN_TIMEOUT_MS
+    }
 
     private fun startTimeoutChecker() {
         connectionTimeoutJob?.cancel()
         connectionTimeoutJob = scope.launch {
             while (isActive) {
-                delay(timeoutDuration / 2)
+                delay((SEEN_TIMEOUT_MS / 2).milliseconds)
                 val currentTime = SystemClock.elapsedRealtime()
+                val timeoutMs = seenTimeoutMs()
 
                 getDevices().values.forEach { device ->
                     val lastSeen = synchronized(cacheLock) { lastSeenMap[device.macAddress] } ?: 0L
-                    if (lastSeen > 0 && currentTime - lastSeen > timeoutDuration.inWholeMilliseconds) {
+                    if (lastSeen > 0 && currentTime - lastSeen > timeoutMs) {
                         when (device) {
                             is AppleDevice -> {
                                 if (device.connectionState.value == ConnectionState.AVAILABLE) {
@@ -126,6 +155,10 @@ class BLEManager(
         override fun onBatchScanResults(results: List<ScanResult?>?) {
             results?.filterNotNull()?.forEach { processScanResult(it) }
         }
+
+        override fun onScanFailed(errorCode: Int) {
+            Log.e(TAG, "BLE scan failed: errorCode=$errorCode")
+        }
     }
 
     fun start() {
@@ -143,12 +176,14 @@ class BLEManager(
             return
         }
 
+        val mode = effectiveScanMode()
+        val delayMs = effectiveReportDelay()
         val scanSettings = ScanSettings.Builder()
-            .setScanMode(scanMode)
+            .setScanMode(mode)
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            .setReportDelay(reportDelay)
+            .setReportDelay(delayMs)
             .build()
 
         val budsFilter = ScanFilter.Builder()
@@ -170,7 +205,7 @@ class BLEManager(
         try {
             bleScanner.startScan(listOf(budsFilter, chargingCaseFilter), scanSettings, scanCallback)
             isScanning = true
-            Log.i(TAG, "started BLE scan: mode=${scanMode}, delay=${reportDelay}")
+            Log.i(TAG, "started BLE scan: mode=$mode, delay=$delayMs (settings $scanMode/$reportDelay, screenOff=$screenOff)")
         } catch (e: Exception) {
             isScanning = false
             if (e.message?.contains("too frequently") == true) {
@@ -189,10 +224,10 @@ class BLEManager(
         }
 
         flushJob?.cancel()
-        flushJob = if (reportDelay > 0L) {
+        flushJob = if (delayMs > 0L) {
             scope.launch {
                 while (isActive) {
-                    delay(reportDelay.milliseconds)
+                    delay(delayMs.milliseconds)
                     try {
                         bleScanner.flushPendingScanResults(scanCallback)
                     } catch (e: Exception) {
@@ -238,18 +273,35 @@ class BLEManager(
         }
     }
 
-    fun updateScanMode(scanMode: Int) {
-        if (this.scanMode == scanMode) return
-        stop()
-        this.scanMode = scanMode
-        start()
+    /** Switches to the slower screen-off scan, and back when the screen turns on. */
+    fun setScreenOff(off: Boolean) {
+        if (screenOff == off) return
+        val before = effectiveScanMode() to effectiveReportDelay()
+        screenOff = off
+        if (!off) screenOnSince = SystemClock.elapsedRealtime()
+        val after = effectiveScanMode() to effectiveReportDelay()
+        Log.i(TAG, "screen ${if (off) "off" else "on"}: scan mode/delay $before -> $after")
+        restartIfChanged(before, after)
     }
 
-    fun updateReportDelay(reportDelay: Long) {
-        if (this.reportDelay == reportDelay) return
-        stop()
+    /** Applies the user's scan settings, restarting the scan at most once. */
+    fun updateSettings(scanMode: Int, reportDelay: Long) {
+        if (this.scanMode == scanMode && this.reportDelay == reportDelay) return
+        val before = effectiveScanMode() to effectiveReportDelay()
+        this.scanMode = scanMode
         this.reportDelay = reportDelay
-        start()
+        restartIfChanged(before, effectiveScanMode() to effectiveReportDelay())
+    }
+
+    fun updateScanMode(scanMode: Int) = updateSettings(scanMode, reportDelay)
+
+    fun updateReportDelay(reportDelay: Long) = updateSettings(scanMode, reportDelay)
+
+    private fun restartIfChanged(before: Pair<Int, Long>, after: Pair<Int, Long>) {
+        if (before != after && isScanning) {
+            stop()
+            start()
+        }
     }
 
     private fun rememberRejectedMac(macAddress: MacAddress) {
@@ -626,7 +678,7 @@ class BLEManager(
                 val lastSeen = synchronized(cacheLock) { lastSeenMap[device.macAddress] } ?: return@mapNotNull null
                 val accState = device.state.value.state
 
-                val isFresh = (now - lastSeen) <= timeoutDuration.inWholeMilliseconds
+                val isFresh = (now - lastSeen) <= seenTimeoutMs()
                 val isNotConnectedLocally = device.connectionState.value != ConnectionState.CONNECTED &&
                     device.connectionState.value != ConnectionState.CONNECTING
                 val hasBudInEar = device.state.value.componentState.any { it.status == ComponentStatus.IN_EAR }

@@ -21,6 +21,11 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - Made `start()`/`stop()` idempotent and restarted `connectionTimeoutJob` cleanly.
   - Guarded `flushPendingScanResults` behind `reportDelay > 0L`.
   - Added a 128-entry LRU case-advert decryption cache, caps on `rejectedRandomMac` (512) and `rpasByPublicMac` (16/device), and a `data.size < 16` bounds check.
+- **Slower BLE scan while the screen is off:**
+  - The always-on scan used to run in `BALANCED` mode nonstop, overnight included. 30 s after the screen turns off it now switches to `LOW_POWER` and batches results for at least 5 s (`BLEManager.setScreenOff()`), and switches back as soon as the screen turns on. A user choice of `LOW_POWER` or lower is left as is.
+  - While the slower scan runs (and for 10 s after), a device stays "nearby" for 15 s without adverts instead of 5 s, so it doesn't flicker away between scan windows and trigger reconnect logic.
+  - The saved scan mode and report delay are now applied when the service starts, with a single scan restart. Before, the scanner kept its built-in defaults until a setting changed while the service was running.
+  - Scan failures (`onScanFailed`) are logged.
 - **AACP / `AppleDevice` lifecycle hardening (`065fe28`):**
   - Serialized `AACPManager` socket teardown and guarded immediate EOF vs. `CONNECTED`.
   - Scoped ATT reads/polling in `AppleDevice` to a per-connection `CoroutineScope`.
