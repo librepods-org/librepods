@@ -381,6 +381,16 @@ fun AppSettingsScreen(
                     viewModel.setVendorIdHook(enabled)
                 }
             )
+            StyledToggle(
+                label = stringResource(R.string.hfp_xapl_fix) + " (${
+                    stringResource(
+                        R.string.requires_xposed
+                    )
+                })",
+                description = stringResource(R.string.hfp_xapl_fix_description),
+                checked = state.hfpXaplFix,
+                onCheckedChange = { enabled -> viewModel.setHfpXaplFix(enabled) }
+            )
         }
 
         if (!BuildConfig.PLAY_BUILD) {

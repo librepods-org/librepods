@@ -55,6 +55,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -130,6 +131,7 @@ import me.kavishdevar.librepods.utils.SystemApisUtils.METADATA_UNTETHERED_RIGHT_
 import me.kavishdevar.librepods.utils.SystemApisUtils.METADATA_UNTETHERED_RIGHT_LOW_BATTERY_THRESHOLD
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Duration.Companion.milliseconds
@@ -160,6 +162,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     var cameraActive = false
     private var disconnectedBecauseReversed = false
     private var otherDeviceTookOver = false
+    private val isConnectingSocket = AtomicBoolean(false)
+    private val autoConnecting = AtomicBoolean(false)
+    private var tipiAutoConnectAttemptedForInEarSession = false
+    private var lastAutoConnectAttemptAt = 0L
 
     data class ServiceConfig(
         var deviceName: String = "AirPods",
@@ -241,22 +247,74 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun maybeAutoConnectFromBle(status: BLEManager.AirPodsStatus) {
+        val isInEar = status.isLeftInEar || status.isRightInEar
+        if (!isInEar) {
+            tipiAutoConnectAttemptedForInEarSession = false
+        }
+        if (BluetoothConnectionManager.aacpSocket?.isConnected == true) return
+        if (config.bleOnlyMode) return
+
+        val noHostConnected = status.connectionState == "Disconnected"
+        val vendorIdHookOn = XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)
+        // TiPi healing: when the AirPods are in ear and only connected to one other host
+        // (e.g. a Mac that grabbed them first out of the case), join silently as the second
+        // multipoint host without claiming ownership.
+        val needsTipiHeal = vendorIdHookOn && isInEar && status.sourceCount in 0..1 && !tipiAutoConnectAttemptedForInEarSession
+        if (!noHostConnected && !needsTipiHeal) return
+
+        val now = SystemClock.uptimeMillis()
+        if (now - lastAutoConnectAttemptAt < 10_000L) return
+
+        val savedMac = sharedPreferences.getString("mac_address", "") ?: ""
+        if (savedMac.isEmpty()) return
+
+        val bluetoothAdapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return
+        if (!bluetoothAdapter.isEnabled) return
+        if (!autoConnecting.compareAndSet(false, true)) return
+
+        lastAutoConnectAttemptAt = now
+        if (needsTipiHeal) {
+            tipiAutoConnectAttemptedForInEarSession = true
+        }
+
+        val reason = if (noHostConnected) {
+            "no host connected"
+        } else {
+            "TiPi heal (inEar=true, sourceCount=${status.sourceCount}, state=${status.connectionState})"
+        }
+        Log.d(TAG, "Auto-connecting AirPods ($reason)")
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val bluetoothDevice = bluetoothAdapter.getRemoteDevice(savedMac)
+                connectToSocket(bluetoothAdapter, bluetoothDevice)
+                if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
+                    if (!status.isLeftCharging || !status.isRightCharging) {
+                        connectAudio(this@AirPodsService, bluetoothDevice)
+                    }
+                } else if (needsTipiHeal) {
+                    // Allow a retry after cooldown if the AirPods were still waking up.
+                    tipiAutoConnectAttemptedForInEarSession = false
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Auto-connect failed: ${e.message}")
+                if (needsTipiHeal) {
+                    tipiAutoConnectAttemptedForInEarSession = false
+                }
+            } finally {
+                autoConnecting.set(false)
+            }
+        }
+    }
+
     private val bleStatusListener = object : BLEManager.AirPodsStatusListener {
         @SuppressLint("NewApi")
         override fun onDeviceStatusChanged(
             device: BLEManager.AirPodsStatus, previousStatus: BLEManager.AirPodsStatus?
         ) {
-            if (device.connectionState == "Disconnected" && BluetoothConnectionManager.aacpSocket?.isConnected != true) { // should never happen unless android messes up and sends us a stale broadcast
-                Log.d(TAG, "Seems no device has taken over, we will.")
-                val bluetoothManager = getSystemService(BluetoothManager::class.java)
-                val bluetoothAdapter = bluetoothManager.adapter
-                val bluetoothDevice = bluetoothAdapter.getRemoteDevice(
-                    sharedPreferences.getString(
-                        "mac_address", ""
-                    ) ?: ""
-                )
-                connectToSocket(bluetoothAdapter, bluetoothDevice)
-            }
+            maybeAutoConnectFromBle(device)
             Log.d(TAG, "Device status changed")
             if (BluetoothConnectionManager.aacpSocket?.isConnected == true) return
             val leftLevel = bleManager.getMostRecentStatus()?.leftBattery ?: 0
@@ -279,6 +337,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         override fun onBroadcastFromNewAddress(device: BLEManager.AirPodsStatus) {
             Log.d(TAG, "New address detected")
+            maybeAutoConnectFromBle(device)
         }
 
         override fun onLidStateChanged(
@@ -317,6 +376,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             device: BLEManager.AirPodsStatus, leftInEar: Boolean, rightInEar: Boolean
         ) {
             Log.d(TAG, "Ear state changed - Left: $leftInEar, Right: $rightInEar")
+            maybeAutoConnectFromBle(device)
 
             // In BLE-only mode, ear detection is purely based on BLE data
             if (config.bleOnlyMode) {
@@ -347,6 +407,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         override fun onDeviceDisappeared() {
             Log.d(TAG, "All disappeared")
+            tipiAutoConnectAttemptedForInEarSession = false
             updateNotificationContent(
                 false
             )
@@ -698,7 +759,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     updateNotificationContent(false)
                     aacpManager.disconnected()
                     BluetoothConnectionManager.aacpSocket = null
-                    BluetoothConnectionManager.attSocket = null
+                    attManager.disconnected()
                 }
             }
         }
@@ -936,13 +997,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
             override fun onOwnershipChangeReceived(owns: Boolean) {
                 if (!owns) {
-                    MediaController.recentlyLostOwnership = true
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        MediaController.recentlyLostOwnership = false
-                    }, 3000)
                     Log.d(TAG, "ownership lost")
-                    MediaController.sendPause()
-                    MediaController.pausedForOtherDevice = true
+                    MediaController.onOwnershipLost()
                     otherDeviceTookOver = true
                     disconnectAudio(
                         this@AirPodsService, device
@@ -999,7 +1055,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         otherDeviceName = senderName
                     )
                 }
-                MediaController.sendPause()
+                MediaController.sendPause(force = true)
             }
 
             override fun onShowNearbyUI(sender: String) {
@@ -1593,7 +1649,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             "airpods_updater_identifier" -> config.airpodsUpdaterIdentifier =
                 preferences.getString(key, "") ?: ""
 
-            "self_mac_address" -> config.selfMacAddress = preferences.getString(key, "") ?: ""
+            "self_mac_address" -> {
+                config.selfMacAddress = preferences.getString(key, "") ?: ""
+                localMac = config.selfMacAddress
+            }
         }
     }
 
@@ -2457,7 +2516,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION.value, 1
             )
             aacpManager.sendMediaInformataion(
-                localMac
+                localMac, streamingState = true
             )
             aacpManager.sendHijackReversed(
                 localMac
@@ -2472,8 +2531,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             TAG, "owns connection: $ownsConnection"
         )
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
-            if (!XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false) || ownsConnection == 0) {
-                Log.d(TAG, "not taking over, vendorid is probably not set to apple")
+            // Not owning the connection is no reason to hold back: that is what the AirPods
+            // report once the other device has taken them, which is when we need to ask.
+            if (!XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)) {
+                Log.d(TAG, "not taking over, vendorid is not set to apple")
                 return
             }
             if (aacpManager.getControlCommandStatus(AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION)?.value[0]?.toInt() != 1 || (aacpManager.audioSource?.mac != localMac && aacpManager.audioSource?.type != AACPManager.Companion.AudioSourceType.NONE)) {
@@ -2495,7 +2556,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION.value, 1
                 )
                 aacpManager.sendMediaInformataion(
-                    localMac
+                    localMac, streamingState = true
                 )
                 aacpManager.sendSmartRoutingShowUI(
                     localMac
@@ -2507,11 +2568,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 connectAudio(this, device)
                 showIsland(
                     this,
-                    batteryNotification.getBattery()
-                        .find { it.component == BatteryComponent.LEFT }?.level!!.coerceAtMost(
-                            batteryNotification.getBattery()
-                                .find { it.component == BatteryComponent.RIGHT }?.level!!
-                        ),
+                    (batteryNotification.getBattery()
+                        .find { it.component == BatteryComponent.LEFT }?.level ?: 0).coerceAtMost(
+                        batteryNotification.getBattery()
+                            .find { it.component == BatteryComponent.RIGHT }?.level ?: 0
+                    ),
                     IslandType.CONNECTED
                 )
 
@@ -2582,6 +2643,26 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
 
+        val bluetoothManager = getSystemService(BluetoothManager::class.java)
+        val bluetoothAdapter = bluetoothManager.adapter
+        val targetDevice = bluetoothAdapter.bondedDevices.find {
+            it.address == macAddress
+        }
+        device = targetDevice
+        if (targetDevice == null) {
+            Log.w(TAG, "Cannot take over audio: bonded device $macAddress not found")
+            return
+        }
+
+        if (config.bleOnlyMode) {
+            // In BLE-only mode, just show connecting status without actual L2CAP connection
+            Log.d(TAG, "BLE-only mode: showing connecting status without L2CAP connection")
+            updateNotificationContent(
+                true, config.deviceName, batteryNotification.getBattery()
+            )
+            return
+        }
+
         if (takingOverFor == "music") {
             Log.d(TAG, "Pausing music so that it doesn't play through speakers")
             MediaController.pausedWhileTakingOver = true
@@ -2590,43 +2671,67 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             handleIncomingCallOnceConnected = true
         }
 
-        Log.d(TAG, "Taking over audio")
-//        CrossDevice.sendRemotePacket(CrossDevicePackets.REQUEST_DISCONNECT.packet)
-        Log.d(TAG, macAddress)
-
-//        sharedPreferences.edit { putBoolean("CrossDeviceIsAvailable", false) }
-        val bluetoothManager = getSystemService(BluetoothManager::class.java)
-        val bluetoothAdapter = bluetoothManager.adapter
-        device = bluetoothAdapter.bondedDevices.find {
-            it.address == macAddress
-        }
-
-        if (device != null) {
-            if (config.bleOnlyMode) {
-                // In BLE-only mode, just show connecting status without actual L2CAP connection
-                Log.d(TAG, "BLE-only mode: showing connecting status without L2CAP connection")
-                updateNotificationContent(
-                    true, config.deviceName, batteryNotification.getBattery()
-                )
-                // Set a temporary connecting state
-//                isConnectedLocally = false // Keep as false since we're not actually connecting to L2CAP
-            } else {
-                connectToSocket(bluetoothAdapter, device!!)
-                connectAudio(this, device)
-//                isConnectedLocally = true
-            }
-        }
+        Log.d(TAG, "Taking over audio (disconnected path) for $macAddress")
         showIsland(
             this,
-            batteryNotification.getBattery()
-                .find { it.component == BatteryComponent.LEFT }?.level!!.coerceAtMost(
-                    batteryNotification.getBattery()
-                        .find { it.component == BatteryComponent.RIGHT }?.level!!
-                ),
+            (batteryNotification.getBattery()
+                .find { it.component == BatteryComponent.LEFT }?.level ?: 0).coerceAtMost(
+                batteryNotification.getBattery()
+                    .find { it.component == BatteryComponent.RIGHT }?.level ?: 0
+            ),
             IslandType.TAKING_OVER
         )
 
-//        CrossDevice.isAvailable = false
+        CoroutineScope(Dispatchers.IO).launch {
+            var connected = false
+            try {
+                // If an auto-connect attempt is already in flight, wait for it instead of racing.
+                var waitedMs = 0L
+                while (isConnectingSocket.get() && BluetoothConnectionManager.aacpSocket?.isConnected != true && waitedMs < 5500L) {
+                    delay(100)
+                    waitedMs += 100
+                }
+                if (BluetoothConnectionManager.aacpSocket?.isConnected != true) {
+                    connectToSocket(bluetoothAdapter, targetDevice)
+                }
+                connectAudio(this@AirPodsService, targetDevice)
+                connected = BluetoothConnectionManager.aacpSocket?.isConnected == true
+                if (connected && takingOverFor == "music") {
+                    if (XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)) {
+                        // Wait briefly for handshake + TiPi connected-devices table so Hijackv2
+                        // reaches the Mac instead of leaving Mac thinking it still owns the pods.
+                        delay(600)
+                        var peerWaitMs = 0L
+                        while (aacpManager.connectedDevices.none { it.mac != localMac } && peerWaitMs < 2500L) {
+                            delay(100)
+                            peerWaitMs += 100
+                        }
+                        Log.d(TAG, "Post-connect takeover: claiming ownership and sending Hijackv2 (peers=${aacpManager.connectedDevices.size})")
+                        aacpManager.sendControlCommand(
+                            AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION.value, 1
+                        )
+                        aacpManager.sendMediaInformataion(localMac, streamingState = true)
+                        aacpManager.sendSmartRoutingShowUI(localMac)
+                        aacpManager.sendHijackRequest(localMac)
+                        otherDeviceTookOver = false
+                    }
+                    delay(400)
+                    Log.d(TAG, "Resuming music after disconnected takeover")
+                    MediaController.sendPlay(replayWhenPaused = true)
+                    delay(1000)
+                    MediaController.sendPlay(force = true)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error during disconnected takeover: ${e.message}", e)
+            } finally {
+                if (MediaController.pausedWhileTakingOver) {
+                    MediaController.pausedWhileTakingOver = false
+                }
+                if (!connected && takingOverFor == "music") {
+                    MediaController.iPausedTheMedia = false
+                }
+            }
+        }
     }
 
     @SuppressLint("MissingPermission", "UnspecifiedRegisterReceiverFlag")
@@ -2634,94 +2739,96 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         adapter: BluetoothAdapter, device: BluetoothDevice, manual: Boolean = false
     ) {
         if (BluetoothConnectionManager.aacpSocket != null && BluetoothConnectionManager.aacpSocket?.isConnected == true) return
+        if (!isConnectingSocket.compareAndSet(false, true)) {
+            Log.d(TAG, "Socket connection already in progress, skipping duplicate connect")
+            return
+        }
         Log.d(TAG, "<LogCollector:Start> Connecting to socket")
         val uuid: ParcelUuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
 //        if (!isConnectedLocally) {
         val socket = try {
             createBluetoothSocket(adapter, device, uuid, 4097)
         } catch (e: Exception) {
+            isConnectingSocket.set(false)
             Log.e(TAG, "Failed to create BluetoothSocket: ${e.message}")
             showSocketConnectionFailureNotification("Failed to create Bluetooth socket: ${e.localizedMessage}")
             return
         }
 
         try {
-            runBlocking {
-                withTimeout(5000.milliseconds) {
-                    try {
-                        socket.connect()
-                        this@AirPodsService.device = device
-                        val xposedRemotePref = XposedRemotePrefProvider.create()
-                        val attSocket = if (xposedRemotePref.getBoolean("vendor_id_hook", false)) {
-                            createBluetoothSocket(
-                                adapter,
-                                device,
-                                ParcelUuid.fromString("00000000-0000-0000-0000-000000000000"),
-                                31
-                            )
-                        } else null
-                        attSocket?.connect()
+            try {
+                runBlocking {
+                    withTimeout(5000.milliseconds) {
+                        try {
+                            socket.connect()
+                            this@AirPodsService.device = device
+                            val xposedRemotePref = XposedRemotePrefProvider.create()
+                            BluetoothConnectionManager.aacpSocket = socket
 
-                        if (attSocket != null) {
-                            attManager.startReader()
-                            attManager.readCharacteristic(ATTHandles.LOUD_SOUND_REDUCTION)
-                            attManager.readCharacteristic(ATTHandles.TRANSPARENCY)
-                            attManager.readCharacteristic(ATTHandles.HEARING_AID)
-                        }
-
-                        BluetoothConnectionManager.aacpSocket = socket
-                        BluetoothConnectionManager.attSocket = attSocket
-
-                        // Create AirPodsInstance from stored config if available
-                        if (airpodsInstance == null && config.airpodsModelNumber.isNotEmpty()) {
-                            val model =
-                                AirPodsModels.getModelByModelNumber(config.airpodsModelNumber)
-                            if (model != null) {
-                                airpodsInstance = AirPodsInstance(
-                                    name = config.airpodsName,
-                                    model = model,
-                                    actualModelNumber = config.airpodsModelNumber,
-                                    serialNumber = config.airpodsSerialNumber,
-                                    leftSerialNumber = config.airpodsLeftSerialNumber,
-                                    rightSerialNumber = config.airpodsRightSerialNumber,
-                                    version1 = config.airpodsVersion1,
-                                    version2 = config.airpodsVersion2,
-                                    version3 = config.airpodsVersion3,
-                                )
-                                setMetadatas(device)
+                            if (xposedRemotePref.getBoolean("vendor_id_hook", false)) {
+                                attManager.connected(adapter) {
+                                    createBluetoothSocket(
+                                        adapter,
+                                        device,
+                                        ParcelUuid.fromString("00000000-0000-0000-0000-000000000000"),
+                                        31
+                                    )
+                                }
                             }
-                        }
 
-                        updateNotificationContent(
-                            true, config.deviceName, batteryNotification.getBattery()
-                        )
-                        Log.d(TAG, "<LogCollector:Complete:Success> Socket connected")
-                        sharedPreferences.edit { putBoolean("connection_successful", true) }
-                        if (!sharedPreferences.contains("first_connection_successful_time")) {
-                            sharedPreferences.edit {
-                                putLong(
-                                    "first_connection_successful_time",
-                                    System.currentTimeMillis()
-                                )
+                            // Create AirPodsInstance from stored config if available
+                            if (airpodsInstance == null && config.airpodsModelNumber.isNotEmpty()) {
+                                val model =
+                                    AirPodsModels.getModelByModelNumber(config.airpodsModelNumber)
+                                if (model != null) {
+                                    airpodsInstance = AirPodsInstance(
+                                        name = config.airpodsName,
+                                        model = model,
+                                        actualModelNumber = config.airpodsModelNumber,
+                                        serialNumber = config.airpodsSerialNumber,
+                                        leftSerialNumber = config.airpodsLeftSerialNumber,
+                                        rightSerialNumber = config.airpodsRightSerialNumber,
+                                        version1 = config.airpodsVersion1,
+                                        version2 = config.airpodsVersion2,
+                                        version3 = config.airpodsVersion3,
+                                    )
+                                    setMetadatas(device)
+                                }
                             }
-                        }
-                        sendBroadcast(Intent(AirPodsNotifications.AIRPODS_L2CAP_CONNECTED))
-                    } catch (e: Exception) {
-//                        sharedPreferences.edit { putBoolean("connection_successful", false) }
-                        Log.d(
-                            TAG, "<LogCollector:Complete:Failed> Socket not connected, ${e.message}"
-                        )
-                        if (manual) {
-                            sendToast(
-                                "Couldn't connect to socket: ${e.localizedMessage}"
+
+                            updateNotificationContent(
+                                true, config.deviceName, batteryNotification.getBattery()
                             )
-                        } else {
-                            showSocketConnectionFailureNotification("Couldn't connect to socket: ${e.localizedMessage}")
+                            Log.d(TAG, "<LogCollector:Complete:Success> Socket connected")
+                            sharedPreferences.edit { putBoolean("connection_successful", true) }
+                            if (!sharedPreferences.contains("first_connection_successful_time")) {
+                                sharedPreferences.edit {
+                                    putLong(
+                                        "first_connection_successful_time",
+                                        System.currentTimeMillis()
+                                    )
+                                }
+                            }
+                            sendBroadcast(Intent(AirPodsNotifications.AIRPODS_L2CAP_CONNECTED))
+                        } catch (e: Exception) {
+//                            sharedPreferences.edit { putBoolean("connection_successful", false) }
+                            Log.d(
+                                TAG, "<LogCollector:Complete:Failed> Socket not connected, ${e.message}"
+                            )
+                            if (manual) {
+                                sendToast(
+                                    "Couldn't connect to socket: ${e.localizedMessage}"
+                                )
+                            } else {
+                                showSocketConnectionFailureNotification("Couldn't connect to socket: ${e.localizedMessage}")
+                            }
+                            return@withTimeout
+//                                throw e // lol how did i not catch this before... gonna comment this line instead of removing to preserve history
                         }
-                        return@withTimeout
-//                            throw e // lol how did i not catch this before... gonna comment this line instead of removing to preserve history
                     }
                 }
+            } finally {
+                isConnectingSocket.set(false)
             }
             if (!socket.isConnected) {
                 Log.d(TAG, "<LogCollector:Complete:Failed> socket not connected")
@@ -2752,13 +2859,14 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     aacpManager.sendSomePacketIDontKnowWhatItIs()
                     delay(200)
                     aacpManager.sendRequestProximityKeys((AACPManager.Companion.ProximityKeyType.IRK.value + AACPManager.Companion.ProximityKeyType.ENC_KEY.value).toByte())
-                    if (!handleIncomingCallOnceConnected) startHeadTracking() else handleIncomingCall()
+                    if (!handleIncomingCallOnceConnected) startHeadTracking(claimOwnership = false) else handleIncomingCall()
                     Handler(Looper.getMainLooper()).postDelayed({
                         aacpManager.sendPacket(aacpManager.createHandshakePacket())
                         aacpManager.sendSetFeatureFlagsPacket()
                         aacpManager.sendNotificationRequest()
                         aacpManager.sendRequestProximityKeys(AACPManager.Companion.ProximityKeyType.IRK.value)
                         if (!handleIncomingCallOnceConnected) stopHeadTracking()
+                        MediaController.reportStreamingState(force = true)
                     }, 5000)
 
                     sendBroadcast(
@@ -2879,7 +2987,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         aacpManager.disconnected()
 
         BluetoothConnectionManager.aacpSocket = null
-        BluetoothConnectionManager.attSocket = null
+        attManager.disconnected()
 
         updateNotificationContent(false)
         sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DISCONNECTED).apply {
@@ -3010,43 +3118,35 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
+    @SuppressLint("MissingPermission")
     fun connectAudio(context: Context, device: BluetoothDevice?) {
+        if (device == null) return
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 if (profile == BluetoothProfile.A2DP) {
-                    if (context.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") == PackageManager.PERMISSION_GRANTED) {
-                        try {
+                    try {
+                        val alreadyConnected =
+                            proxy.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+                        if (context.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") == PackageManager.PERMISSION_GRANTED) {
                             val policyMethod = proxy.javaClass.getMethod(
                                 "setConnectionPolicy",
                                 BluetoothDevice::class.java,
                                 Int::class.java
                             )
-                            Log.d(TAG, "calling A2DP.setConnectionPolicy for ${device?.address} to 100")
+                            Log.d(TAG, "calling A2DP.setConnectionPolicy for ${device.address} to 100")
                             policyMethod.invoke(proxy, device, 100)
-
+                        }
+                        if (!alreadyConnected) {
                             val connectMethod =
                                 proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
-                            connectMethod.invoke(
-                                proxy, device
-                            )
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        } finally {
-                            bluetoothAdapter.closeProfileProxy(BluetoothProfile.A2DP, proxy)
-                            if (MediaController.pausedWhileTakingOver) {
-                                MediaController.sendPlay()
-                            }
+                            connectMethod.invoke(proxy, device)
                         }
-                    }
-                    else {
-                        val connectMethod =
-                            proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
-                        connectMethod.invoke(
-                            proxy, device
-                        )
-                        Log.d(TAG, "not setting connection policy for A2DP, no BLUETOOTH_PRIVILEGED permission. just called connect")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "connectAudio A2DP error: ${e.message}")
+                    } finally {
+                        bluetoothAdapter.closeProfileProxy(BluetoothProfile.A2DP, proxy)
                     }
                 }
             }
@@ -3057,8 +3157,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 if (profile == BluetoothProfile.HEADSET) {
-                    if (checkSelfPermission("android.permission.MODIFY_PHONE_STATE") == PackageManager.PERMISSION_GRANTED) {
-                        try {
+                    try {
+                        val alreadyConnected =
+                            proxy.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+                        if (checkSelfPermission("android.permission.MODIFY_PHONE_STATE") == PackageManager.PERMISSION_GRANTED) {
                             val policyMethod = proxy.javaClass.getMethod(
                                 "setConnectionPolicy",
                                 BluetoothDevice::class.java,
@@ -3066,19 +3168,19 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                             )
                             Log.d(
                                 TAG,
-                                "calling HEADSET.setConnectionPolicy for ${device?.address} to 100"
+                                "calling HEADSET.setConnectionPolicy for ${device.address} to 100"
                             )
                             policyMethod.invoke(proxy, device, 100)
+                        }
+                        if (!alreadyConnected) {
                             val connectMethod =
                                 proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
                             connectMethod.invoke(proxy, device)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        } finally {
-                            bluetoothAdapter.closeProfileProxy(BluetoothProfile.HEADSET, proxy)
                         }
-                    } else {
-                        Log.d(TAG, "not setting connection policy for HEADSET, no MODIFIY_PHONE_STATE permission")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "connectAudio HEADSET error: ${e.message}")
+                    } finally {
+                        bluetoothAdapter.closeProfileProxy(BluetoothProfile.HEADSET, proxy)
                     }
                 }
             }
@@ -3142,11 +3244,18 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     var isHeadTrackingActive = false
 
-    fun startHeadTracking() {
+    /**
+     * @param claimOwnership take over the AirPods from the other connected device first. Only
+     * do this when the user wants audio on this device: claiming ownership merely because we
+     * connected takes the AirPods away from a device that may be playing on them right now.
+     */
+    fun startHeadTracking(claimOwnership: Boolean = true) {
         isHeadTrackingActive = true
         val useAlternatePackets =
             sharedPreferences.getBoolean("use_alternate_head_tracking_packets", true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && aacpManager.getControlCommandStatus(
+        if (!claimOwnership) {
+            Log.d(TAG, "Starting head tracking without taking over")
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && aacpManager.getControlCommandStatus(
                 AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION
             )?.value?.get(0)?.toInt() != 1
         ) {

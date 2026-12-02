@@ -58,7 +58,8 @@ class BLEManager(private val context: Context) {
         val isCaseCharging: Boolean = false,
         val lidOpen: Boolean = false,
         val color: String = "Unknown",
-        val connectionState: String = "Unknown"
+        val connectionState: String = "Unknown",
+        val sourceCount: Int = 0
     )
 
     fun getMostRecentStatus(): AirPodsStatus? {
@@ -89,6 +90,7 @@ class BLEManager(private val context: Context) {
         0x0E20 to "AirPods Pro",
         0x1420 to "AirPods Pro 2",
         0x2420 to "AirPods Pro 2 (USB-C)",
+        0x2720 to "AirPods Pro 3",
         0x0220 to "AirPods 1",
         0x0F20 to "AirPods 2",
         0x1320 to "AirPods 3",
@@ -109,6 +111,25 @@ class BLEManager(private val context: Context) {
         0x00 to "Disconnected", 0x04 to "Idle", 0x05 to "Music",
         0x06 to "Call", 0x07 to "Ringing", 0x09 to "Hanging Up", 0xFF to "Unknown"
     )
+
+    // In Apple's ProximityPairingStatusPayload byte 10:
+    //   0x00 = disconnected (0 sources)
+    //   bits 3..2 = connected source count (1 for 0x04..0x07, 2 for 0x08..0x0B)
+    //   bits 1..0 = audio state (0=Idle, 1=Music/A2DP, 2=Call, 3=Ringing)
+    private fun decodeConnectionState(rawByte: Int): Pair<String, Int> {
+        val value = rawByte and 0xFF
+        if (value == 0x00) return "Disconnected" to 0
+        if (value == 0xFF) return "Unknown" to 0
+        val sourceCount = (value shr 2) and 0x03
+        val state = when (value and 0x03) {
+            0 -> "Idle"
+            1 -> "Music"
+            2 -> "Call"
+            3 -> "Ringing"
+            else -> connStates[value] ?: "Unknown ($value)"
+        }
+        return state to sourceCount
+    }
 
     private val cleanupHandler = Handler(Looper.getMainLooper())
     private val cleanupRunnable = object : Runnable {
@@ -341,7 +362,7 @@ class BLEManager(private val context: Context) {
 //        val flagsCase = data[7].toInt() and 0xFF
         val lid = data[8].toInt() and 0xFF
         val color = colorNames[data[9].toInt()] ?: "Unknown"
-        val conn = connStates[data[10].toInt()] ?: "Unknown (${data[10].toInt()})"
+        val (conn, sourceCount) = decodeConnectionState(data[10].toInt())
 
         val primaryLeft = ((status shr 5) and 0x01) == 1
         val thisInCase = ((status shr 6) and 0x01) == 1
@@ -385,7 +406,8 @@ class BLEManager(private val context: Context) {
             isCaseCharging = isCaseCharging,
             lidOpen = lidOpen,
             color = color,
-            connectionState = conn
+            connectionState = conn,
+            sourceCount = sourceCount
         )
     }
 
@@ -440,7 +462,7 @@ class BLEManager(private val context: Context) {
         val flagsCase = data[7].toInt() and 0xFF
         val lid = data[8].toInt() and 0xFF
         val color = colorNames[data[9].toInt()] ?: "Unknown"
-        val conn = connStates[data[10].toInt()] ?: "Unknown (${data[10].toInt()})"
+        val (conn, sourceCount) = decodeConnectionState(data[10].toInt())
 
         val primaryLeft = ((status shr 5) and 0x01) == 1
         val thisInCase = ((status shr 6) and 0x01) == 1
@@ -485,7 +507,8 @@ class BLEManager(private val context: Context) {
             isCaseCharging = isCaseCharging,
             lidOpen = lidOpen,
             color = color,
-            connectionState = conn
+            connectionState = conn,
+            sourceCount = sourceCount
         )
     }
 
