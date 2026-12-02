@@ -13,13 +13,17 @@ import java.util.concurrent.atomic.AtomicLong
  * The track only buffers ~120 ms and the AirPods deliver AUs in bursts, so writing straight into it
  * (non-blocking) threw away ~4 000 samples per recording, which sounded robotic (2026-12-02 19:12).
  * Instead the decoder hands PCM to this queue, and a writer thread does blocking writes at the track's
- * pace. Playback starts once [targetMs] is queued, and the playback rate is nudged (at most ±1 %, toward a
- * smoothed fill level) so the AirPods' clock drift neither drains nor overfills the queue.
+ * pace. Playback starts once [targetMs] is queued. Blocking writes keep the track itself nearly full, so only
+ * our own queue shows clock drift: the playback rate is nudged (at most ±1 %) toward a smoothed queue level of
+ * [queueTargetMs], so the AirPods' clock neither drains nor overfills it. (Controlling on queue + track made the
+ * target unreachable; the rate sat at +1 % and recordings ran 1 % fast.) Capping the track fill instead stalled
+ * the track and dropped recorders back to the phone mic (2026-12-02 20:21).
  */
 class HiResInjector(
     private val track: AudioTrack,
     private val sampleRate: Int,
     private val targetMs: Int = 100,
+    private val queueTargetMs: Int = 40,
     private val onPlaying: () -> Unit = {},
 ) {
     private companion object {
@@ -32,6 +36,7 @@ class HiResInjector(
     private val q = LinkedBlockingQueue<ByteArray>()
     private val queuedFrames = AtomicLong()
     private val target = sampleRate.toLong() * targetMs / 1000
+    private val queueTarget = sampleRate.toLong() * queueTargetMs / 1000
     @Volatile private var running = true
     @Volatile var playing = false; private set
     @Volatile var rate = sampleRate; private set
@@ -50,6 +55,8 @@ class HiResInjector(
     fun bufferedFrames(): Long = queuedFrames.get() + trackBuffered()
 
     fun bufferedMs(): Long = bufferedFrames() * 1000 / sampleRate
+
+    fun queuedMs(): Long = queuedFrames.get() * 1000 / sampleRate
 
     fun stop() {
         running = false
@@ -76,7 +83,7 @@ class HiResInjector(
         val silence = ByteArray(sampleRate / 100 * 2) // 10 ms
         var lastData = SystemClock.elapsedRealtime()
         var lastAdjust = 0L
-        var smoothed = target.toDouble()
+        var smoothed = queueTarget.toDouble()
         try {
             while (running) {
                 if (!playing) {
@@ -105,16 +112,16 @@ class HiResInjector(
                 }
                 // After a long stall the AirPods can deliver a backlog; don't let latency pile up.
                 if (queuedFrames.get() > sampleRate.toLong() * MAX_QUEUE_MS / 1000) {
-                    while (queuedFrames.get() > target) {
+                    while (queuedFrames.get() > queueTarget) {
                         val d = take(0) ?: break
                         trimmedFrames += d.size / 2
                     }
-                    Log.w(TAG, "injector queue over ${MAX_QUEUE_MS} ms; trimmed to ${targetMs} ms (total trimmed $trimmedFrames)")
+                    Log.w(TAG, "injector queue over ${MAX_QUEUE_MS} ms; trimmed to ${queueTargetMs} ms (total trimmed $trimmedFrames)")
                 }
                 if (now - lastAdjust >= ADJUST_EVERY_MS) {
                     lastAdjust = now
-                    smoothed += 0.1 * (bufferedFrames() - smoothed)
-                    val err = ((smoothed - target) / target).coerceIn(-1.0, 1.0)
+                    smoothed += 0.05 * (queuedFrames.get() - smoothed)
+                    val err = ((smoothed - queueTarget) / queueTarget).coerceIn(-1.0, 1.0)
                     val newRate = (sampleRate * (1 + 0.01 * err)).toInt()
                     if (newRate != rate) {
                         rate = newRate

@@ -481,7 +481,7 @@ class HiResMicManager(private val context: Context) {
                     val now = System.currentTimeMillis()
                     if (now - lastLog >= 1000) {
                         Log.i(TAG, "level: ${meter.report()} agcGain=${"%.1f".format(agc.gainDb)} dB aus=$aus" +
-                            (injector?.let { " buf=${it.bufferedMs()}ms rate=${it.rate} trimmed=${it.trimmedFrames}" } ?: "") +
+                            (injector?.let { " buf=${it.bufferedMs()}ms queue=${it.queuedMs()}ms rate=${it.rate} trimmed=${it.trimmedFrames}" } ?: "") +
                             if (lostAus > 0) " lostAus=$lostAus" else "")
                         aus = 0
                         lastLog = now
