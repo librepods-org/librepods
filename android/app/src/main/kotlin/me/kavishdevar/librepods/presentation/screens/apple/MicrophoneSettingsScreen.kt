@@ -40,12 +40,18 @@ fun MicrophoneSettingsRoute(
     // Research toggle: HiResMicManager listens to this pref and arms/disarms right away.
     val prefs = LocalContext.current.getSharedPreferences(HiResMicManager.PREFS, android.content.Context.MODE_PRIVATE)
     var hiResMic by remember { mutableStateOf(prefs.getBoolean(HiResMicManager.KEY_ENABLED, false)) }
+    var onlyBtApps by remember { mutableStateOf(prefs.getBoolean(HiResMicManager.KEY_ONLY_BT_APPS, true)) }
 
     MicrophoneSettingsScreen(
         hiResMic = hiResMic,
         onHiResMicChanged = {
             hiResMic = it
             prefs.edit().putBoolean(HiResMicManager.KEY_ENABLED, it).apply()
+        },
+        onlyBtApps = onlyBtApps,
+        onOnlyBtAppsChanged = {
+            onlyBtApps = it
+            prefs.edit().putBoolean(HiResMicManager.KEY_ONLY_BT_APPS, it).apply()
         },
         navigateBack = navigateBack,
         selectedMode = state.controlStates[id]?.getOrNull(0)?.toInt() ?: 0,
@@ -61,7 +67,9 @@ fun MicrophoneSettingsScreen(
     selectedMode: Int,
     onMicrophoneSettingsChanged: (Int) -> Unit,
     hiResMic: Boolean = false,
-    onHiResMicChanged: (Boolean) -> Unit = {}
+    onHiResMicChanged: (Boolean) -> Unit = {},
+    onlyBtApps: Boolean = true,
+    onOnlyBtAppsChanged: (Boolean) -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
 
@@ -107,6 +115,15 @@ fun MicrophoneSettingsScreen(
                     "Off: apps use the phone mic.",
                 checked = hiResMic,
                 onCheckedChange = onHiResMicChanged
+            )
+
+            StyledToggle(
+                label = "Only apps that ask for the Bluetooth mic",
+                description = "On: assistants like Gemini get the hi-res mic instead of call mode, and apps like the " +
+                    "Camera keep the phone mic. Off: every recording app gets the hi-res mic.",
+                checked = onlyBtApps,
+                enabled = hiResMic,
+                onCheckedChange = onOnlyBtAppsChanged
             )
 
             Spacer(modifier = Modifier.height(bottomPadding))

@@ -24,6 +24,8 @@ const val EXTRA_COLOROS_BATTERY_MAC = "mac"
 const val EXTRA_COLOROS_BATTERY_ARRAY = "battery"
 /** Remote pref: refuse assistant SCO for AirPods so the assistant records through the hi-res mic path. */
 const val PREF_HIRES_BLOCK_SCO = "hires_block_sco"
+/** Sent by the module to LibrePods when it refused an app's Bluetooth-mic request (extra: uid). */
+const val ACTION_HIRES_SCO_REDIRECTED = "me.kavishdevar.librepods.HIRES_SCO_REDIRECTED"
 private const val AACP_UUID = "74ec2172-0bad-4d01-8f77-997b2be0722a"
 
 @SuppressLint("DiscouragedApi", "PrivateApi")
@@ -132,7 +134,23 @@ class KotlinModule: XposedModule() {
                     device.uuids?.any { it.uuid.toString().equals(AACP_UUID, ignoreCase = true) } == true
                 }.getOrDefault(false)
                 if (block && airPods) {
-                    log(Log.INFO, TAG, "hi-res mic: refused startVoiceRecognition for AirPods; the assistant keeps the normal mic path")
+                    val uid = android.os.Binder.getCallingUid()
+                    log(Log.INFO, TAG, "hi-res mic: refused startVoiceRecognition for AirPods (uid $uid); the assistant keeps the normal mic path")
+                    // Tell LibrePods so it feeds this recording with the hi-res mic (other recordings keep the phone mic).
+                    (chain.thisObject as? Context)?.let { ctx ->
+                        val token = android.os.Binder.clearCallingIdentity()
+                        try {
+                            ctx.sendBroadcast(
+                                Intent(ACTION_HIRES_SCO_REDIRECTED)
+                                    .setPackage("me.kavishdevar.librepods")
+                                    .putExtra("uid", uid)
+                            )
+                        } catch (e: Throwable) {
+                            log(Log.WARN, TAG, "hi-res mic: redirect broadcast failed: ${e.message}")
+                        } finally {
+                            android.os.Binder.restoreCallingIdentity(token)
+                        }
+                    }
                     false
                 } else {
                     chain.proceed()

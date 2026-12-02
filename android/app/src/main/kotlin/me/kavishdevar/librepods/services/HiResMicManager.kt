@@ -53,6 +53,9 @@ class HiResMicManager(private val context: Context) {
         private const val TAG = "HiResMic"
         const val PREFS = "hires_mic"
         const val KEY_ENABLED = "enabled"
+        /** true: only recordings whose Bluetooth-mic request the module redirected get the hi-res mic. */
+        const val KEY_ONLY_BT_APPS = "only_bt_apps"
+        private const val REDIRECT_WINDOW_MS = 10_000L
         private const val SAMPLE_RATE = 64_000
         private const val LINGER_MS = 60_000L
         private const val STALL_MS = 2_000L
@@ -82,6 +85,10 @@ class HiResMicManager(private val context: Context) {
     private var device: AppleDevice? = null
     private var worn = false
     private var enabled = prefs.getBoolean(KEY_ENABLED, false)
+    @Volatile private var onlyBtApps = prefs.getBoolean(KEY_ONLY_BT_APPS, true)
+    // Set when the module refuses an app's Bluetooth-mic request; the next recording gets the hi-res mic.
+    @Volatile private var redirectedAt = 0L
+    @Volatile private var redirectSession = false
 
     // Armed state
     private var policy: Any? = null
@@ -100,6 +107,10 @@ class HiResMicManager(private val context: Context) {
     private val queue = LinkedBlockingQueue<ByteArray>(1024)
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+        if (key == KEY_ONLY_BT_APPS) {
+            onlyBtApps = p.getBoolean(KEY_ONLY_BT_APPS, true)
+            Log.i(TAG, "onlyBtApps=$onlyBtApps")
+        }
         if (key == KEY_ENABLED) {
             enabled = p.getBoolean(KEY_ENABLED, false)
             Log.i(TAG, "enabled=$enabled")
@@ -137,6 +148,20 @@ class HiResMicManager(private val context: Context) {
         }
     }
 
+    private val redirectReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            val uid = intent.getIntExtra("uid", -1)
+            Log.i(TAG, "module redirected a Bluetooth-mic request (uid $uid); giving that recording the hi-res mic")
+            synchronized(this@HiResMicManager) {
+                redirectedAt = System.currentTimeMillis()
+                if (policy != null) onRecorders(am.activeRecordingConfigurations)
+            }
+        }
+    }
+
+    private fun redirectPending(): Boolean =
+        redirectSession || System.currentTimeMillis() - redirectedAt < REDIRECT_WINDOW_MS
+
     fun callActive(): Boolean =
         scoState != BluetoothHeadset.STATE_AUDIO_DISCONNECTED ||
             am.mode != AudioManager.MODE_NORMAL ||
@@ -149,6 +174,11 @@ class HiResMicManager(private val context: Context) {
         // Exported: the broadcast comes from the Bluetooth app, which NOT_EXPORTED filters out
         // (seen 18:37:37: AudioService got it, we didn't). The action is a protected broadcast.
         context.registerReceiver(scoReceiver, IntentFilter(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED), Context.RECEIVER_EXPORTED)
+        // Only the Bluetooth app (which holds BLUETOOTH_PRIVILEGED) can send this.
+        context.registerReceiver(
+            redirectReceiver, IntentFilter(me.kavishdevar.librepods.utils.ACTION_HIRES_SCO_REDIRECTED),
+            "android.permission.BLUETOOTH_PRIVILEGED", null, Context.RECEIVER_EXPORTED
+        )
     }
 
     fun release() {
@@ -156,6 +186,7 @@ class HiResMicManager(private val context: Context) {
         runCatching { am.removeOnModeChangedListener(modeListener) }
         runCatching { am.removeOnCommunicationDeviceChangedListener(commDeviceListener) }
         runCatching { context.unregisterReceiver(scoReceiver) }
+        runCatching { context.unregisterReceiver(redirectReceiver) }
         synchronized(this) { disarm("service destroyed") }
     }
 
@@ -294,6 +325,8 @@ class HiResMicManager(private val context: Context) {
                     Log.i(TAG, "recorders: $desc; Bluetooth call link is up, not starting the stream")
                 } else if (!streaming && restarts >= MAX_RESTARTS) {
                     Log.i(TAG, "recorders: $desc; AirPods sent no audio earlier, staying on the phone mic")
+                } else if (!streaming && onlyBtApps && !redirectPending()) {
+                    Log.i(TAG, "recorders: $desc; no Bluetooth-mic request, leaving them on the phone mic")
                 } else if (!streaming && startJob == null) {
                     // Apps that want the Bluetooth mic (Gemini voice) open the call link right after
                     // their recorder starts; even one START/STOP pair at that moment crashed the AirPods
@@ -307,7 +340,10 @@ class HiResMicManager(private val context: Context) {
                                 policy == null || streaming -> {}
                                 callActive() -> Log.i(TAG, "Bluetooth call link opened; not starting the stream")
                                 !recordersActive() -> Log.i(TAG, "recorders gone before the stream started")
-                                else -> startStream()
+                                else -> {
+                                    if (onlyBtApps) redirectSession = true
+                                    startStream()
+                                }
                             }
                         }
                     }
@@ -359,6 +395,9 @@ class HiResMicManager(private val context: Context) {
     }
 
     private fun stopStream(reason: String, sendStop: Boolean) {
+        // Keep the window open a little after a redirected session ends, so an assistant's next turn
+        // (which may not ask for the Bluetooth mic again) still gets the hi-res mic.
+        if (redirectSession) { redirectSession = false; redirectedAt = System.currentTimeMillis() }
         stopJob?.cancel(); stopJob = null
         if (sendStop) {
             runCatching { device?.endMicrophoneStream(resetA2dp = false) }
