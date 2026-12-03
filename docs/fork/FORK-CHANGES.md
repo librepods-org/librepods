@@ -27,6 +27,8 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - While the slower scan runs (and for 10 s after), a device stays "nearby" for 15 s without adverts instead of 5 s, so it doesn't flicker away between scan windows and trigger reconnect logic.
   - The saved scan mode and report delay are now applied when the service starts, with a single scan restart. Before, the scanner kept its built-in defaults until a setting changed while the service was running.
   - Scan failures (`onScanFailed`) are logged.
+- **Battery level no longer ticks back:**
+  - BLE advert levels can lag behind AACP, and an advert reading used to replace the AACP one (91 → 92 → 91). While AACP is connected, buds it reports as present keep the AACP level (`withAdvertBatteries`); a bud in the closed case and the case still come from adverts.
 - **Status bar battery with one bud in:**
   - ColorOS sets the system battery level to `min(left, right)` and only treats a missing bud as 0, so with one bud in and the other unknown (-1) it cleared the status bar level. The `com.android.bluetooth` hook now sets the level itself through `AdapterService.setBatteryLevel()` when only one bud is known.
 - **AACP link can't go silent (`03593ee`):**
