@@ -27,6 +27,8 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - While the slower scan runs (and for 10 s after), a device stays "nearby" for 15 s without adverts instead of 5 s, so it doesn't flicker away between scan windows and trigger reconnect logic.
   - The saved scan mode and report delay are now applied when the service starts, with a single scan restart. Before, the scanner kept its built-in defaults until a setting changed while the service was running.
   - Scan failures (`onScanFailed`) are logged.
+- **Status bar battery with one bud in:**
+  - ColorOS sets the system battery level to `min(left, right)` and only treats a missing bud as 0, so with one bud in and the other unknown (-1) it cleared the status bar level. The `com.android.bluetooth` hook now sets the level itself through `AdapterService.setBatteryLevel()` when only one bud is known.
 - **AACP link can't go silent (`03593ee`):**
   - Two concurrent `AACPManager.connect()` calls opened two L2CAP channels; the AirPods answer only on the first, and the second was kept, so LibrePods looked connected with no ear detection, battery or Smart Routing. `connect()` now runs one at a time, and if the AirPods send nothing within 10 s of connecting it reconnects (at most twice per 5 minutes).
 - **"Pause media when falling asleep" (log-only for now, `7f50e29`):**
