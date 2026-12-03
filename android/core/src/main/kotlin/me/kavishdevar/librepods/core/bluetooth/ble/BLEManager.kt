@@ -31,6 +31,7 @@ import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.core.devices.DeviceComponentState
 import me.kavishdevar.librepods.core.devices.format
 import me.kavishdevar.librepods.core.devices.hasSameState
+import me.kavishdevar.librepods.core.devices.withAdvertBatteries
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.milliseconds
@@ -454,8 +455,10 @@ class BLEManager(
         if (device != null) {
             val previousState = device.state.value
 
-            val updates = batteries.associateBy { it.component }
-            val merged = (previousState.battery.filterNot { it.component in updates } + updates.values).toSet()
+            val merged = previousState.battery.withAdvertBatteries(
+                batteries,
+                aacpConnected = device.connectionState.value == ConnectionState.CONNECTED
+            )
 
             val budInCase = batteries.find { it.component == BatteryComponent.LEFT }?.status != BatteryStatus.CHARGING ||
                     batteries.find { it.component == BatteryComponent.LEFT }?.status != BatteryStatus.OPTIMIZED_CHARGING ||
@@ -635,8 +638,10 @@ class BLEManager(
                         if (device != null) {
                             val previousState = device.state.value
 
-                            val updates = batteries.associateBy { it.component }
-                            val merged = (previousState.battery.filterNot { it.component in updates } + updates.values).toSet()
+                            val merged = previousState.battery.withAdvertBatteries(
+                                batteries,
+                                aacpConnected = device.connectionState.value == ConnectionState.CONNECTED
+                            )
 
                             device.updateState { state ->
                                 state.copy(

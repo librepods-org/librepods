@@ -81,6 +81,21 @@ fun Set<Battery>.hasSameState(other: Set<Battery>): Boolean {
     }
 }
 
+/**
+ * Merges battery readings from a BLE advert into this set. While the AirPods' AACP link is up ([aacpConnected]), a
+ * component AACP reports as present keeps its AACP reading: the AirPods send AACP battery updates on every change,
+ * while advert levels can lag behind, which made the level tick back (91 -> 92 -> 91). Components AACP reports as
+ * disconnected (a bud in the closed case, the case) still take the advert reading.
+ */
+fun Set<Battery>.withAdvertBatteries(updates: Collection<Battery>, aacpConnected: Boolean): Set<Battery> {
+    val current = associateBy { it.component }
+    val accepted = updates.filterNot { update ->
+        val existing = current[update.component] ?: return@filterNot false
+        aacpConnected && existing.source == BatterySource.AACP && existing.status != BatteryStatus.DISCONNECTED
+    }.associateBy { it.component }
+    return (filterNot { it.component in accepted } + accepted.values).toSet()
+}
+
 fun Set<Battery>.format(): String {
     return this.joinToString(separator = "\n") { it.toString() }
 }
