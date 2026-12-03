@@ -295,6 +295,20 @@ class KotlinModule: XposedModule() {
                 IntArray::class.java
             ).apply { isAccessible = true }
 
+            // ColorOS's doReportBatteryLevelChanged() sets the system (status bar) level to min(left, right) and only
+            // treats a missing bud as 0, so with one bud worn and the other unknown (-1) it computes -1 and clears
+            // the level. AdapterService.setBatteryLevel(device, level, fromHfp) lets us set it ourselves then.
+            val setSystemBatteryMethod = runCatching {
+                adapterContext.javaClass.getMethod(
+                    "setBatteryLevel",
+                    BluetoothDevice::class.java,
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType
+                )
+            }.onFailure {
+                log(Log.WARN, TAG, "AdapterService.setBatteryLevel not found; one-bud status bar battery stays off: ${it.message}")
+            }.getOrNull()
+
             val receiver = object : BroadcastReceiver() {
                 @SuppressLint("MissingPermission")
                 override fun onReceive(context: Context?, intent: Intent?) {
@@ -322,6 +336,15 @@ class KotlinModule: XposedModule() {
                         }
                         notifyBatteryMethod.invoke(ext, device, battery.copyOf(6))
                         log(Log.INFO, TAG, "Injected ColorOS battery for ${mac.take(8)}: ${battery.contentToString()}")
+                        val oneBudLevel = when {
+                            battery[0] > 0 && battery[1] < 0 -> battery[0]
+                            battery[1] > 0 && battery[0] < 0 -> battery[1]
+                            else -> -1
+                        }
+                        if (oneBudLevel > 0 && setSystemBatteryMethod != null) {
+                            setSystemBatteryMethod.invoke(adapterContext, device, oneBudLevel, false)
+                            log(Log.INFO, TAG, "Set system battery for ${mac.take(8)} to $oneBudLevel% (one bud known)")
+                        }
                     } catch (e: Throwable) {
                         log(Log.WARN, TAG, "Failed to inject ColorOS battery: ${e.message}")
                     }
