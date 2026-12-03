@@ -112,6 +112,11 @@ private const val TAG = "LibrePodsService"
 private const val AUDIO_RELEASE_GRACE_MS = 3_000L
 private const val PREF_SAVED_SPEAKER_VOLUME = "yielded_saved_speaker_volume"
 
+// How long after the phone starts media, or after the AirPods' A2DP connects to it, a report that another device is
+// their audio source counts as stale while the phone is playing (see shouldClaimInsteadOfYield).
+private const val CLAIM_AFTER_MEDIA_START_MS = 5_000L
+private const val CLAIM_AFTER_A2DP_CONNECT_MS = 10_000L
+
 @SuppressLint("MissingPermission")
 class LibrePodsService: Service() {
     companion object {
@@ -214,6 +219,15 @@ class LibrePodsService: Service() {
     // steal audio, and restore them when the user starts media on this phone.
     private val audioYieldedToOtherDevice: MutableSet<MacAddress> =
         Collections.synchronizedSet(mutableSetOf())
+
+    // When this phone last started media, and when the AirPods' A2DP last connected to it. Right after either, the
+    // AirPods can still list the device they were on before (e.g. an idle Mac) as their audio source; while the phone
+    // is playing, Smart Routing then claims them instead of yielding (2026-12-02 23:51: connected from the Bluetooth
+    // menu, Spotify started, and a stale "Mac" report 0.7 s later sent it to the speaker).
+    @Volatile
+    private var phoneMediaStartedAt = 0L
+    @Volatile
+    private var phoneA2dpConnectedAt = 0L
 
     // Devices disconnected on this phone outside LibrePods, e.g. from Android's
     // Bluetooth menu (A2DP goes through DISCONNECTING only when this phone asks
@@ -431,6 +445,7 @@ class LibrePodsService: Service() {
             localMac = getLocalBluetoothMac(),
             context = this,
             musicPlayed = {
+                phoneMediaStartedAt = SystemClock.elapsedRealtime()
                 restoreYieldedAudioDevice()
                 attemptConnect("media")
             },
@@ -947,7 +962,15 @@ class LibrePodsService: Service() {
         registerReceiver(hiResDebugReceiver, filter, "android.permission.DUMP", null, RECEIVER_EXPORTED)
     }
 
-    private fun restoreYieldedAudioDevice() {
+    private fun shouldClaimInsteadOfYield(): Boolean {
+        if (!MediaController.isPhoneMediaPlaying()) return false
+        val now = SystemClock.elapsedRealtime()
+        return now - phoneMediaStartedAt < CLAIM_AFTER_MEDIA_START_MS ||
+            now - phoneA2dpConnectedAt < CLAIM_AFTER_A2DP_CONNECT_MS
+    }
+
+    /** [forceHijack]: send the hijack request even when the AirPods' state already says this phone owns them. */
+    private fun restoreYieldedAudioDevice(forceHijack: Boolean = false) {
         val localMac = getLocalBluetoothMac()
         val connectedApple = devices.value.values
             .filterIsInstance<AppleDevice>()
@@ -969,7 +992,7 @@ class LibrePodsService: Service() {
             serviceCoroutineScope.launch {
                 connectedApple.aacp.sendControlCommand(ControlCommandIdentifier.OWNS_CONNECTION.value, 1)
                 connectedApple.aacp.sendMediaInformataion(localMac, streamingState = false)
-                if (wasYielded || !connectedApple.state.value.owns) {
+                if (forceHijack || wasYielded || !connectedApple.state.value.owns) {
                     connectedApple.aacp.sendSmartRoutingShowUI(localMac)
                     connectedApple.aacp.sendHijackRequest(localMac)
                 }
@@ -1344,6 +1367,7 @@ class LibrePodsService: Service() {
                 }
                 audioDisconnectingDevices.remove(mac)
                 pendingAudioReleaseChecks.remove(mac)?.cancel()
+                if (isA2dp) phoneA2dpConnectedAt = SystemClock.elapsedRealtime()
                 if (mac in audioYieldedToOtherDevice) {
                     Log.i(TAG, "Audio profile connected for ${mac.toRedactedString()} while yielded to another device; clearing active A2DP")
                     removeActiveAudioDevice()
@@ -1656,12 +1680,25 @@ class LibrePodsService: Service() {
                         localMac != null &&
                         !src.mac.value.equals(localMac, ignoreCase = true)
                     ) {
-                        if (audioYieldedToOtherDevice.add(device.macAddress)) {
+                        if (shouldClaimInsteadOfYield()) {
+                            Log.i(
+                                TAG,
+                                "Smart Routing: ${device.macAddress.toRedactedString()} lists another device (${src.mac.toRedactedString()}, ${src.type}) as its audio source, but this phone just started playing or connected; claiming instead of yielding"
+                            )
+                            restoreYieldedAudioDevice(forceHijack = true)
+                        } else if (audioYieldedToOtherDevice.add(device.macAddress)) {
                             Log.i(
                                 TAG,
                                 "Another device (${src.mac.toRedactedString()}, ${src.type}) is using ${device.macAddress.toRedactedString()}; clearing active A2DP device on this phone"
                             )
+                            // Like the OWNS_CONNECTION yield: pause the phone and reset its music state, so pressing
+                            // play again claims the AirPods back. Without this, playback kept going on the speaker
+                            // and, still counted as playing, never triggered a claim.
+                            if (MediaController.isPhoneMediaPlaying()) MediaController.onOwnershipLost()
                             removeActiveAudioDevice()
+                            // Silence the speaker until the AirPods are claimed back, so the next play on the
+                            // phone doesn't leak ~1 s to it while A2DP reopens (2026-12-03 00:09).
+                            scheduleMuteSpeakerWhileYielded()
                             showIsland(
                                 device = device,
                                 type = IslandType.MOVED_TO_OTHER_DEVICE,

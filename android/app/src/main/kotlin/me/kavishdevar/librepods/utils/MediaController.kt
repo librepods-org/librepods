@@ -230,6 +230,12 @@ object MediaController {
         }
     }
 
+    /** Whether media is playing on this phone right now: a playing MediaSession, or playback already counted as music. */
+    fun isPhoneMediaPlaying(): Boolean {
+        if (!this::audioManager.isInitialized) return false
+        return playingSessionTokens.isNotEmpty() || (lastKnownIsMusicActive == true && audioManager.isMusicActive)
+    }
+
     fun onOwnershipLost() {
         handler.removeCallbacks(pendingSessionCheck)
         handler.removeCallbacks(pendingSustainedMediaCheck)
