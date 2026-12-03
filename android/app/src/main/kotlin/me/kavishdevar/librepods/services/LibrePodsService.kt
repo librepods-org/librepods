@@ -80,6 +80,7 @@ import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.ComponentStatus
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
+import me.kavishdevar.librepods.external.ExternalHrm
 import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.core.devices.DeviceComponentState
 import me.kavishdevar.librepods.core.devices.format
@@ -422,6 +423,8 @@ class LibrePodsService: Service() {
         super.onCreate()
         instance = this
 
+        ExternalHrm.attach { devices.value.values }
+
         observeAppSettings()
 
         registerBluetoothReceivers()
@@ -537,6 +540,7 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        ExternalHrm.detach()
         if (instance === this) {
             instance = null
         }
@@ -1619,6 +1623,11 @@ class LibrePodsService: Service() {
                         }
                     }
                 }
+
+                if (state == ConnectionState.CONNECTED && previousConnectionState != ConnectionState.CONNECTED) {
+                    ExternalHrm.coordinator.onTargetConnected()
+                }
+
                 previousConnectionState = state
             }
         }
