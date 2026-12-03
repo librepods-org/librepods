@@ -20,6 +20,7 @@ package me.kavishdevar.librepods.core.bluetooth.aacp
 
 import android.bluetooth.BluetoothSocket
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +69,13 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+/** How long the AirPods may stay silent on a freshly connected channel before it counts as dead. */
+private val SILENT_LINK_TIMEOUT = 10.seconds
+
+/** Reconnects for a silent channel within [SILENT_RECONNECT_WINDOW_MS] before giving up. */
+private const val MAX_SILENT_RECONNECTS = 2
+private const val SILENT_RECONNECT_WINDOW_MS = 5 * 60_000L
+
 class AACPManager(private val device: AppleDevice) {
     private val macParts = device.macAddress.value.split(":")
     private val TAG = "AACPManager[${macParts[0]}:${macParts[1]}:${macParts[2]}]"
@@ -75,6 +83,22 @@ class AACPManager(private val device: AppleDevice) {
     @Volatile
     private var socket: BluetoothSocket? = null
     private val connectionLock = Any()
+
+    // Held for the whole of connect(). Two callers racing through it each opened an L2CAP
+    // channel; the AirPods answer only on the first, and connect() then closed that one and
+    // kept the second, which stayed open but silent (2026-12-03 10:04).
+    private val connectGate = Any()
+
+    /** The socket the AirPods last sent anything on; the silent-link check compares against it. */
+    @Volatile
+    private var answeredSocket: BluetoothSocket? = null
+
+    /** Reconnects made because the AirPods sent nothing; reset once they answer. */
+    @Volatile
+    private var silentReconnects = 0
+
+    @Volatile
+    private var lastSilentReconnectAt = 0L
 
     private var readerJob: Job? = null
     private var initJob: Job? = null
@@ -154,7 +178,9 @@ class AACPManager(private val device: AppleDevice) {
         heartRateSession?.requestDescriptors()
     }
 
-    fun connect(): Boolean {
+    fun connect(): Boolean = synchronized(connectGate) { connectLocked() }
+
+    private fun connectLocked(): Boolean {
         if (socket?.isConnected == true) {
             Log.i(TAG, "Already connected")
             return true
@@ -229,6 +255,10 @@ class AACPManager(private val device: AppleDevice) {
                             break
                         }
                         if (bytesRead > 0) {
+                            if (answeredSocket !== newSocket) {
+                                answeredSocket = newSocket
+                                silentReconnects = 0
+                            }
                             val data = buffer.copyOfRange(0, bytesRead)
                             try {
                                 processPacket(data)
@@ -244,8 +274,34 @@ class AACPManager(private val device: AppleDevice) {
                     handleUnexpectedDisconnect(newSocket)
                 }
             }
+
+            CoroutineScope(Dispatchers.IO).launch { watchForSilentLink(newSocket) }
         }
         return true
+    }
+
+    /**
+     * The AirPods answer the handshake within a second. If a channel stays open but they never
+     * send anything on it, they are not using it: ear detection, battery and Smart Routing are
+     * all dead while the socket still looks connected, and nothing would ever reconnect it.
+     * Close it and connect again, a couple of times at most.
+     */
+    private suspend fun watchForSilentLink(expected: BluetoothSocket) {
+        delay(SILENT_LINK_TIMEOUT)
+        if (socket !== expected || !expected.isConnected || answeredSocket === expected) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSilentReconnectAt > SILENT_RECONNECT_WINDOW_MS) silentReconnects = 0
+        if (silentReconnects >= MAX_SILENT_RECONNECTS) {
+            Log.w(TAG, "AirPods sent nothing ${SILENT_LINK_TIMEOUT} after connecting; giving up after $silentReconnects reconnects")
+            return
+        }
+        silentReconnects++
+        lastSilentReconnectAt = now
+        Log.w(TAG, "AirPods sent nothing ${SILENT_LINK_TIMEOUT} after connecting; reconnecting ($silentReconnects/$MAX_SILENT_RECONNECTS)")
+        device.closeAacp()
+        delay(1.seconds)
+        if (socket != null) return // something else connected meanwhile
+        device.connect()
     }
 
     private fun handleUnexpectedDisconnect(closedSocket: BluetoothSocket) {
