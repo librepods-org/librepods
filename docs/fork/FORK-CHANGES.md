@@ -10,6 +10,7 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - Guards `alwaysConnectWhenAccessoryDisconnected` to require `AccessoryState.Disconnected` (upstream `#942`).
   - Yields audio to other Apple hosts via `AudioManager.setPreferredDeviceForStrategy(TYPE_BUILTIN_SPEAKER)` on non-call strategies when `MODIFY_AUDIO_ROUTING` is granted (keeping A2DP attached in `AudioPolicyManager` to shave ~300–440 ms off takeover latency, with automatic fallback to `removeActiveDevice(0)`), silently mutes phone speaker `STREAM_MUSIC` once `AudioPolicyManager` routes to `TYPE_BUILTIN_SPEAKER` (preventing ~45 ms speaker bleed on takeover; restored safely on disconnect/stop/unwear), and claims ownership / clears strategies on phone playback.
   - Implements the Smart Routing handshake (TiPi/MediaInfo registration, `OWNS_CONNECTION`, `sendSmartRoutingShowUI` for macOS *"Moved to iPhone"* banner, `sendHijackRequest`, and `OwnershipToFalseRequest` yield + pause).
+  - Doesn't trust a stale audio-source report (`c4dca0c`): right after the phone starts media or A2DP connects, the AirPods can still name the device they were on before. While the phone is playing, within 5 s of media starting or 10 s of A2DP connecting, LibrePods claims the AirPods instead of yielding. A real yield now pauses phone playback and mutes the speaker until the claim back.
   - Details in [`SMART-ROUTING.md`](SMART-ROUTING.md).
 - **Non-MediaSession audio takeover toggle (`56121a4`):**
   - Adds *Settings → Interaction → Switch audio for games & social apps* (`takeover_non_media_session_audio`, **off by default**).
@@ -26,7 +27,10 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - While the slower scan runs (and for 10 s after), a device stays "nearby" for 15 s without adverts instead of 5 s, so it doesn't flicker away between scan windows and trigger reconnect logic.
   - The saved scan mode and report delay are now applied when the service starts, with a single scan restart. Before, the scanner kept its built-in defaults until a setting changed while the service was running.
   - Scan failures (`onScanFailed`) are logged.
-- **"Pause media when falling asleep" works:**
+- **AACP link can't go silent (`03593ee`):**
+  - Two concurrent `AACPManager.connect()` calls opened two L2CAP channels; the AirPods answer only on the first, and the second was kept, so LibrePods looked connected with no ear detection, battery or Smart Routing. `connect()` now runs one at a time, and if the AirPods send nothing within 10 s of connecting it reconnects (at most twice per 5 minutes).
+- **"Pause media when falling asleep" (log-only for now, `7f50e29`):**
+  - The AirPods also send `0x57` as a general state report (pod-in, while awake), so pausing on every one paused media by mistake. Until the asleep state is decoded, LibrePods only logs what it would have paused.
   - The AirPods report sleep with AACP opcode `0x57` and leave pausing to the host. LibrePods now handles it: it pauses media when the setting is on, the AirPods are connected and media is playing on them (not on another output), at most once per 5 minutes, and nothing resumes playback afterwards. Payload format from CAPod (`d4rken-org/capod#547`).
 - **AACP / `AppleDevice` lifecycle hardening (`065fe28`):**
   - Serialized `AACPManager` socket teardown and guarded immediate EOF vs. `CONNECTED`.
