@@ -128,6 +128,9 @@ class LibrePodsService: Service() {
 
         // Sleep detection can repeat while the wearer stays asleep; pause at most this often.
         private const val SLEEP_PAUSE_COOLDOWN_MS = 5 * 60_000L
+        // The AirPods send SLEEP_DETECTION_UPDATE as a general state report too (pod-in, while awake), so until the
+        // asleep state is decoded from captured payloads, only log what would have been paused (2026-12-03).
+        private const val SLEEP_PAUSE_LOG_ONLY = true
         private const val ACL_DROP_WINDOW_MS = 5_000L
 
         @Volatile
@@ -1153,6 +1156,10 @@ class LibrePodsService: Service() {
         }
         if (!isMediaRoutedTo(device)) {
             Log.i(TAG, "Sleep detected on $name, but media isn't playing on them; not pausing")
+            return
+        }
+        if (SLEEP_PAUSE_LOG_ONLY) {
+            Log.i(TAG, "Sleep detected on $name; would pause media (log-only)")
             return
         }
         val now = SystemClock.elapsedRealtime()
