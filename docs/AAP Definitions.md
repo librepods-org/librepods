@@ -259,7 +259,7 @@ The level can be any value between 0 and 100, 0 to allow maximum noise (i.e. min
 
 > This feature is only effective when the noise control mode is set to Adaptive.
 
-*I find it quite funny how I have greater control over the noise control on the AirPods on non-Apple devices than on Apple devices, becuase on Apple Devices, there are just 3 options More Noise (0), Midway through (50), and Less Noise (100), but here I can set any value between 0 and 100.*
+*I find it quite funny how I have greater control over the noise control on the AirPods on non-Apple devices than on Apple devices, because on Apple Devices, there are just 3 options More Noise (0), Midway through (50), and Less Noise (100), but here I can set any value between 0 and 100.*
 
 ## Accessiblity Settings
 
