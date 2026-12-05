@@ -33,6 +33,15 @@ LibrePods allows you to use AirPods features that are exclusive to Apple devices
 
 # Feature availability
 
+| Symbol | Meaning                                                             |
+| ------ | ------------------------------------------------------------------- |
+| ✅     | Implemented and works well                                          |
+| ⚪     | Needs [VendorID spoofing](#vendorid-spoofing); use at your own risk |
+| 🟡     | Experimental/Work in progress                                       |
+| 🔴     | Not implemented yet; planned                                        |
+| ⛔     | Will not be implemented                                             |
+| ❓     | Unknown                                                             |
+
 | Feature                                                     | Linux | Android |
 | ----------------------------------------------------------- | ----- | ------- |
 | Changing Listening Mode                                     | ✅     | ✅       |
@@ -52,15 +61,6 @@ LibrePods allows you to use AirPods features that are exclusive to Apple devices
 | [Heart Rate Monitoring](#heart-rate-monitoring)             | 🔴     | 🟡       |
 | [Find My](#find-my)                                         | ❓     | ❓       |
 | [High quality two-way audio](#high-quality-two-way-audio)   | 🟡     | 🟡       |
-
-| Symbol | Meaning                                                             |
-| ------ | ------------------------------------------------------------------- |
-| ✅     | Implemented and works well                                          |
-| ⚪     | Needs [VendorID spoofing](#vendorid-spoofing); use at your own risk |
-| 🟡     | Experimental/Work in progress                                       |
-| 🔴     | Not implemented yet; planned                                        |
-| ⛔     | Will not be implemented                                             |
-| ❓     | Unknown                                                             |
 
 ## Find My
 
