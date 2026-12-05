@@ -66,6 +66,7 @@ import me.kavishdevar.librepods.audio.WavWriter
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.SleepState
 import me.kavishdevar.librepods.core.bluetooth.ble.BLEManager
 import me.kavishdevar.librepods.core.data.apple.AccessoryState
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
@@ -128,9 +129,6 @@ class LibrePodsService: Service() {
 
         // Sleep detection can repeat while the wearer stays asleep; pause at most this often.
         private const val SLEEP_PAUSE_COOLDOWN_MS = 5 * 60_000L
-        // The AirPods send SLEEP_DETECTION_UPDATE as a general state report too (pod-in, while awake), so until the
-        // asleep state is decoded from captured payloads, only log what would have been paused (2026-12-03).
-        private const val SLEEP_PAUSE_LOG_ONLY = true
         private const val ACL_DROP_WINDOW_MS = 5_000L
 
         @Volatile
@@ -1124,7 +1122,7 @@ class LibrePodsService: Service() {
                         )
                     }
                     is me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent.SleepDetected -> {
-                        onSleepDetected(device)
+                        onSleepDetected(device, event.state)
                     }
                     else -> {}
                 }
@@ -1136,9 +1134,14 @@ class LibrePodsService: Service() {
 
     // "Pause media when falling asleep": the AirPods only report it, the host pauses.
     // Pause only what plays on these AirPods, so a pair asleep elsewhere can't stop this phone.
-    private fun onSleepDetected(device: AppleDevice) {
+    // The AirPods report every state change (awake, pod in/out) with the same opcode; only ASLEEP pauses.
+    private fun onSleepDetected(device: AppleDevice, state: SleepState) {
         val mac = device.macAddress
         val name = mac.toRedactedString()
+        if (state != SleepState.ASLEEP) {
+            Log.i(TAG, "Sleep state on $name: $state; not pausing")
+            return
+        }
         val enabled = device.state.value.controlStates[ControlCommandIdentifier.SLEEP_DETECTION_CONFIG]
             ?.getOrNull(0)?.toInt()
         if (enabled == 0x02) {
@@ -1156,10 +1159,6 @@ class LibrePodsService: Service() {
         }
         if (!isMediaRoutedTo(device)) {
             Log.i(TAG, "Sleep detected on $name, but media isn't playing on them; not pausing")
-            return
-        }
-        if (SLEEP_PAUSE_LOG_ONLY) {
-            Log.i(TAG, "Sleep detected on $name; would pause media (log-only)")
             return
         }
         val now = SystemClock.elapsedRealtime()

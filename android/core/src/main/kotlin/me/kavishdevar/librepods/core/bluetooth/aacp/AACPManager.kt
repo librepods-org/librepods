@@ -54,6 +54,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.CustomEq
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MessageOpcode
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.SensorDataWxBuddyPayload
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.SleepState
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
@@ -544,10 +545,11 @@ class AACPManager(private val device: AppleDevice) {
             MessageOpcode.SLEEP_DETECTION_UPDATE -> {
                 val payload = packet.copyOfRange(6, packet.size)
                 val payloadHex = payload.joinToString(" ") { "%02X".format(it) }
-                Log.i(TAG, "Sleep detection update: $payloadHex")
+                val sleepState = SleepState.fromPayload(payload)
+                Log.i(TAG, "Sleep detection update: $payloadHex ($sleepState)")
 
                 CoroutineScope(Dispatchers.IO).launch {
-                    device.emitEvent(AppleEvent.SleepDetected(payloadHex))
+                    device.emitEvent(AppleEvent.SleepDetected(payloadHex, sleepState))
                 }
 
                 device.updateState {
