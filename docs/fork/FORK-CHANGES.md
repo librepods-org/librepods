@@ -33,8 +33,8 @@ This document summarizes the fixes and features carried on `oenderg/librepods-pe
   - ColorOS sets the system battery level to `min(left, right)` and only treats a missing bud as 0, so with one bud in and the other unknown (-1) it cleared the status bar level. The `com.android.bluetooth` hook now sets the level itself through `AdapterService.setBatteryLevel()` when only one bud is known.
 - **AACP link can't go silent (`03593ee`):**
   - Two concurrent `AACPManager.connect()` calls opened two L2CAP channels; the AirPods answer only on the first, and the second was kept, so LibrePods looked connected with no ear detection, battery or Smart Routing. `connect()` now runs one at a time, and if the AirPods send nothing within 10 s of connecting it reconnects (at most twice per 5 minutes).
-- **"Pause media when falling asleep" (log-only for now, `7f50e29`):**
-  - The AirPods also send `0x57` as a general state report (pod-in, while awake), so pausing on every one paused media by mistake. Until the asleep state is decoded, LibrePods only logs what it would have paused.
+- **"Pause media when falling asleep" pauses only when asleep (`6d4f912`, replacing the log-only stopgap `7f50e29`):**
+  - The AirPods also send `0x57` as a general state report (pod-in, while awake), so pausing on every one paused media by mistake. The payload is `07 00 02 SS ?? LL RR ?? FL`, with `SS` = `00` none (pod in/out), `01` asleep, `02` awake (decoded from two nights of captures on AirPods Pro 3), and LibrePods now pauses only on `01`. On the second night it paused YouTube about 8.5 minutes after each time the wearer restarted it at night and never while they were awake.
   - The AirPods report sleep with AACP opcode `0x57` and leave pausing to the host. LibrePods now handles it: it pauses media when the setting is on, the AirPods are connected and media is playing on them (not on another output), at most once per 5 minutes, and nothing resumes playback afterwards. Payload format from CAPod (`d4rken-org/capod#547`).
 - **AACP / `AppleDevice` lifecycle hardening (`065fe28`):**
   - Serialized `AACPManager` socket teardown and guarded immediate EOF vs. `CONNECTED`.
