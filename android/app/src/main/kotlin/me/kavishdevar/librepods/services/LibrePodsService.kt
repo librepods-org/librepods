@@ -65,6 +65,7 @@ import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.ComponentStatus
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
+import me.kavishdevar.librepods.external.ExternalHrm
 import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.core.devices.DeviceComponentState
 import me.kavishdevar.librepods.core.devices.format
@@ -266,6 +267,8 @@ class LibrePodsService: Service() {
     override fun onCreate() {
         super.onCreate()
 
+        ExternalHrm.attach { devices.value.values }
+
         observeAppSettings()
 
         registerBluetoothReceivers()
@@ -340,6 +343,7 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        ExternalHrm.detach()
         unregisterBluetoothReceivers()
         bleManager.stop()
         serviceCoroutineScope.cancel("Service stopped")
@@ -588,6 +592,11 @@ class LibrePodsService: Service() {
                             }
                         }
                     }
+                }
+
+                if (state == ConnectionState.CONNECTED && previousConnectionState != ConnectionState.CONNECTED) {
+                    // Re-apply a heart rate request made by an external app while we were disconnected.
+                    ExternalHrm.coordinator.onTargetConnected()
                 }
 
                 previousConnectionState = state

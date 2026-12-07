@@ -198,6 +198,8 @@ dependencies {
 //    compileOnly(files("../../../framework-classes.jar"))
     implementation(libs.androidx.healthconnect.client)
     implementation(libs.materialKolor.material3)
+
+    testImplementation("junit:junit:4.13.2")
 }
 
 aboutLibraries {

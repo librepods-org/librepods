@@ -42,6 +42,7 @@ import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.repository.AppDataRepository
+import me.kavishdevar.librepods.external.ExternalHrm
 import me.kavishdevar.librepods.repository.HeartRateRepository
 import me.kavishdevar.librepods.repository.RecordingRepository
 import kotlin.time.Duration
@@ -192,8 +193,15 @@ class AppleViewModel(
     fun setPostureAlertEnabled(enabled: Boolean) = device.setPostureAlertEnabled(enabled)
     fun setPostureAlertThreshold(threshold: Int) = device.setPostureAlertThreshold(threshold)
 
-    fun startHr() = device.startHr()
-    fun stopHr() = device.stopHr()
+    fun startHr(): Boolean {
+        ExternalHrm.coordinator.onManualStart()
+        return device.startHr()
+    }
+
+    fun stopHr(): Boolean {
+        ExternalHrm.coordinator.onManualStop()
+        return device.stopHr()
+    }
     fun setHrRange(range: ClosedRange<Long>) {
         _heartRateRange.value = range
     }

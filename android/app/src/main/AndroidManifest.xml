@@ -127,6 +127,15 @@
             android:exported="true"
             android:foregroundServiceType="connectedDevice"
             android:permission="android.permission.BLUETOOTH_CONNECT" />
+        <!-- Lets any app request heart rate monitoring.
+             Caller identity is verified from the uid of each message, not from this export. -->
+        <service
+            android:name=".external.HrmControlService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="me.kavishdevar.librepods.action.HEART_RATE_CONTROL" />
+            </intent-filter>
+        </service>
         <service
             android:name=".services.AirPodsQSService"
             android:exported="true"
