@@ -578,8 +578,14 @@ class LibrePodsService: Service() {
                         is AppleDevice -> {
                             val settings = device.settings.value
                             val state = device.state.value
-                            if (settings.alwaysConnectWhenAccessoryDisconnected && System.currentTimeMillis() - state.lastDisconnected > 5_000) {
-                                Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby, connecting")
+                            // Only when the AirPods aren't connected to another device: AVAILABLE also comes up
+                            // while they're connected and idle on, say, a Mac, and connecting then takes them.
+                            if (
+                                settings.alwaysConnectWhenAccessoryDisconnected &&
+                                state.state == AccessoryState.Disconnected &&
+                                System.currentTimeMillis() - state.lastDisconnected > 5_000
+                            ) {
+                                Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby and disconnected, connecting")
                                 device.connect()
                             }
                         }
