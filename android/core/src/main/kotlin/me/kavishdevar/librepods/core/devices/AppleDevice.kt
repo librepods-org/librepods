@@ -113,7 +113,6 @@ class AppleDevice(
         _events.emit(event)
     }
 
-    /** Called on the AACP reader thread, so frames reach collectors in arrival order (AAC-ELD needs that). */
     internal fun emitMicrophoneFrame(frame: MicrophoneFrame) {
         if (!_microphoneFrames.tryEmit(frame)) Log.w("AppleDevice", "mic frame buffer full, dropped ts=${frame.timestamp}")
     }
