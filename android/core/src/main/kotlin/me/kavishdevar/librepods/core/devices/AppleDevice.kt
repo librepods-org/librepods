@@ -113,8 +113,8 @@ class AppleDevice(
         _events.emit(event)
     }
 
-    internal suspend fun emitMicrophoneFrame(frame: MicrophoneFrame) {
-        _microphoneFrames.emit(frame)
+    internal fun emitMicrophoneFrame(frame: MicrophoneFrame) {
+        if (!_microphoneFrames.tryEmit(frame)) Log.w("AppleDevice", "mic frame buffer full, dropped ts=${frame.timestamp}")
     }
 
     val aacp = AACPManager(this)
