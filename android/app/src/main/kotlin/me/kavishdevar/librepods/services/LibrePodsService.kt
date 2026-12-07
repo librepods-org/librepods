@@ -578,8 +578,12 @@ class LibrePodsService: Service() {
                         is AppleDevice -> {
                             val settings = device.settings.value
                             val state = device.state.value
-                            if (settings.alwaysConnectWhenAccessoryDisconnected && System.currentTimeMillis() - state.lastDisconnected > 5_000) {
-                                Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby, connecting")
+                            if (
+                                settings.alwaysConnectWhenAccessoryDisconnected &&
+                                state.state == AccessoryState.Disconnected &&
+                                System.currentTimeMillis() - state.lastDisconnected > 5_000
+                            ) {
+                                Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby and disconnected, connecting")
                                 device.connect()
                             }
                         }
