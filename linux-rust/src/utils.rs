@@ -21,6 +21,16 @@ pub fn get_preferences_path() -> PathBuf {
         .join("preferences.json")
 }
 
+/// "Prefer AAC codec" from the app settings: when LibrePods switches the AirPods to
+/// music (A2DP), pick AAC instead of SBC. Off unless the user turned it on.
+pub fn load_prefer_aac() -> bool {
+    std::fs::read_to_string(get_app_settings_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("prefer_aac").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+
 pub fn get_app_settings_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
 
