@@ -33,6 +33,7 @@ qt_add_executable(librepods
     autostartmanager.hpp
     BasicControlCommand.hpp
     deviceinfo.hpp
+    batteryprovider.hpp
     ble/bleutils.cpp
     ble/bleutils.h
     ble/blemanager.cpp
