@@ -45,6 +45,8 @@ struct MediaControllerState {
     paused_by_app_services: Vec<String>,
     device_index: Option<u32>,
     cached_a2dp_profile: String,
+    /// The "Prefer AAC codec" setting the cached profile was picked with.
+    cached_a2dp_prefer_aac: bool,
     old_in_ear_data: Vec<bool>,
     user_played_the_media: bool,
     i_paused_the_media: bool,
@@ -64,6 +66,7 @@ impl MediaControllerState {
             paused_by_app_services: Vec::new(),
             device_index: None,
             cached_a2dp_profile: String::new(),
+            cached_a2dp_prefer_aac: false,
             old_in_ear_data: vec![false, false],
             user_played_the_media: false,
             i_paused_the_media: false,
@@ -551,7 +554,13 @@ impl MediaController {
     async fn get_preferred_a2dp_profile(&self) -> String {
         let state = self.state.lock().await;
         let device_index = state.device_index;
-        let cached_profile = state.cached_a2dp_profile.clone();
+        let prefer_aac = crate::utils::load_prefer_aac();
+        // a profile picked before the setting changed doesn't count
+        let cached_profile = if state.cached_a2dp_prefer_aac == prefer_aac {
+            state.cached_a2dp_profile.clone()
+        } else {
+            String::new()
+        };
         drop(state);
 
         let index = match device_index {
@@ -564,10 +573,19 @@ impl MediaController {
             return cached_profile;
         }
 
-        for profile in ["a2dp-sink-sbc_xq", "a2dp-sink-sbc", "a2dp-sink"] {
+        // PipeWire names the profile of its preferred codec plain "a2dp-sink"; for AirPods
+        // (SBC and AAC only) that is AAC whenever PipeWire was built with AAC support.
+        let order: &[&str] = if prefer_aac {
+            &["a2dp-sink-aac", "a2dp-sink", "a2dp-sink-sbc_xq", "a2dp-sink-sbc"]
+        } else {
+            &["a2dp-sink-sbc_xq", "a2dp-sink-sbc", "a2dp-sink"]
+        };
+        for &profile in order {
             if self.is_profile_available(index, profile).await {
                 info!("Selected best available A2DP profile: {}", profile);
-                self.state.lock().await.cached_a2dp_profile = profile.to_string();
+                let mut state = self.state.lock().await;
+                state.cached_a2dp_profile = profile.to_string();
+                state.cached_a2dp_prefer_aac = prefer_aac;
                 return profile.to_string();
             }
         }

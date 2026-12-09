@@ -76,6 +76,7 @@ pub struct App {
     selected_device_type: Option<DeviceType>,
     tray_text_mode: bool,
     stem_control: bool,
+    prefer_aac: bool,
 }
 
 pub struct BluetoothState {
@@ -108,6 +109,7 @@ pub enum Message {
     StateChanged(String, DeviceState),
     TrayTextModeChanged(bool), // yes, I know I should add all settings to a struct, but I'm lazy
     StemControlChanged(bool),
+    PreferAacChanged(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -166,6 +168,11 @@ impl App {
             .and_then(|v| v.get("stem_control").cloned())
             .and_then(|s| serde_json::from_value(s).ok())
             .unwrap_or(false);
+        let prefer_aac = settings
+            .clone()
+            .and_then(|v| v.get("prefer_aac").cloned())
+            .and_then(|s| serde_json::from_value(s).ok())
+            .unwrap_or(false);
 
         let bluetooth_state = BluetoothState::new();
 
@@ -217,6 +224,7 @@ impl App {
                 device_managers,
                 tray_text_mode,
                 stem_control,
+                prefer_aac,
             },
             Task::batch(vec![open_task, wait_task]),
         )
@@ -253,6 +261,7 @@ impl App {
                     "theme": self.selected_theme,
                     "tray_text_mode": self.tray_text_mode,
                     "stem_control": self.stem_control,
+                    "prefer_aac": self.prefer_aac,
                 });
                 debug!(
                     "Writing settings to {}: {}",
@@ -631,6 +640,7 @@ impl App {
                     "theme": self.selected_theme,
                     "tray_text_mode": self.tray_text_mode,
                     "stem_control": self.stem_control,
+                    "prefer_aac": self.prefer_aac,
                 });
                 debug!(
                     "Writing settings to {}: {}",
@@ -647,6 +657,24 @@ impl App {
                     "theme": self.selected_theme,
                     "tray_text_mode": self.tray_text_mode,
                     "stem_control": self.stem_control,
+                    "prefer_aac": self.prefer_aac,
+                });
+                debug!(
+                    "Writing settings to {}: {}",
+                    app_settings_path.to_str().unwrap(),
+                    settings
+                );
+                std::fs::write(app_settings_path, settings.to_string()).ok();
+                Task::none()
+            }
+            Message::PreferAacChanged(is_enabled) => {
+                self.prefer_aac = is_enabled;
+                let app_settings_path = get_app_settings_path();
+                let settings = serde_json::json!({
+                    "theme": self.selected_theme,
+                    "tray_text_mode": self.tray_text_mode,
+                    "stem_control": self.stem_control,
+                    "prefer_aac": self.prefer_aac,
                 });
                 debug!(
                     "Writing settings to {}: {}",
@@ -1096,6 +1124,47 @@ impl App {
                                         )
                                     .align_y(Center);
 
+                            let prefer_aac_value = self.prefer_aac;
+                            let prefer_aac_toggle = container(
+                                row![
+                                    column![
+                                        text("Prefer AAC codec").size(16),
+                                        text("Use AAC instead of SBC when LibrePods switches the AirPods to music. Needs PipeWire with AAC support (fdk-aac); applies the next time audio is switched.").size(12).style(
+                                            |theme: &Theme| {
+                                                let mut style = text::Style::default();
+                                                style.color = Some(theme.palette().text.scale_alpha(0.7));
+                                                style
+                                            }
+                                        ).width(Length::Fill)
+                                    ].width(Length::Fill),
+                                    toggler(prefer_aac_value)
+                                        .on_toggle(move |is_enabled| {
+                                            Message::PreferAacChanged(is_enabled)
+                                        })
+                                    .spacing(0)
+                                    .size(20)
+                                    ]
+                                        .align_y(Center)
+                                        .spacing(12)
+                                    )
+                                        .padding(Padding{
+                                            top: 5.0,
+                                            bottom: 5.0,
+                                            left: 18.0,
+                                            right: 18.0,
+                                        })
+                                        .style(
+                                            |theme: &Theme| {
+                                                let mut style = container::Style::default();
+                                                style.background = Some(Background::Color(theme.palette().primary.scale_alpha(0.1)));
+                                                let mut border = Border::default();
+                                                border.color = theme.palette().primary.scale_alpha(0.5);
+                                                style.border = border.rounded(16);
+                                                style
+                                            }
+                                        )
+                                    .align_y(Center);
+
                             let controls_settings_col = column![
                                 container(
                                     text("Controls").size(20).style(
@@ -1112,7 +1181,8 @@ impl App {
                                     left: 18.0,
                                     right: 18.0,
                                 }),
-                                stem_control_toggle
+                                stem_control_toggle,
+                                prefer_aac_toggle
                             ]
                             .spacing(12);
 
