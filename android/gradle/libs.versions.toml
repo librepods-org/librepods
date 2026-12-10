@@ -32,8 +32,10 @@ healthConnect = "1.2.0-alpha06"
 foundationLayout = "1.12.1"
 ktxSerialization = "1.11.0"
 materialKolor = "6.0.0"
+hiddenApiBypass = "6.1"
 
 [libraries]
+hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenApiBypass" }
 accompanist-permissions = { module = "com.google.accompanist:accompanist-permissions", version.ref = "accompanistPermissions" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }

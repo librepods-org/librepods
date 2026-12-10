@@ -71,6 +71,7 @@ import me.kavishdevar.librepods.core.devices.format
 import me.kavishdevar.librepods.core.devices.hasSameState
 import me.kavishdevar.librepods.core.utils.redactMac
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
+import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
@@ -588,6 +589,15 @@ class LibrePodsService: Service() {
                             }
                         }
                     }
+                }
+
+                if (
+                    device is AppleDevice &&
+                    previousConnectionState != ConnectionState.CONNECTED &&
+                    state == ConnectionState.CONNECTED &&
+                    XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)
+                ) {
+                    device.startATT()
                 }
 
                 previousConnectionState = state
