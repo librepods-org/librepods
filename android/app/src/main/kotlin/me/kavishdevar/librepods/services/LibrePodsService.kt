@@ -81,6 +81,7 @@ import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.utils.MediaController
 import me.kavishdevar.librepods.utils.calculateLevel
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.collections.getOrNull
 import kotlin.time.Duration
 import kotlin.time.toJavaInstant
@@ -560,6 +561,7 @@ class LibrePodsService: Service() {
                 observeAppleSettings(device)
                 observeAppleMetadata(device)
                 observeAppleMicrophoneFrames(device)
+                observeTipiAutoConnect(device)
             }
         }
 
@@ -601,6 +603,44 @@ class LibrePodsService: Service() {
                 }
 
                 previousConnectionState = state
+            }
+        }
+    }
+
+    private val tipiAttemptedWhileWorn = ConcurrentHashMap.newKeySet<MacAddress>()
+    private val lastTipiAttempt = ConcurrentHashMap<MacAddress, Long>()
+
+    /**
+     * When the AirPods are in ear but connected to only one other host (e.g. a Mac that took them
+     * out of the case first), join as the second multipoint ("TiPi") host without claiming
+     * ownership, so that audio can be handed to this device later. Needs the vendor ID hook: the
+     * AirPods only treat Apple hosts as multipoint peers. Once per wear session.
+     */
+    private fun observeTipiAutoConnect(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            device.state.collect { state ->
+                val mac = device.macAddress
+                if (state.componentState.none { it.status == ComponentStatus.IN_EAR }) {
+                    tipiAttemptedWhileWorn.remove(mac)
+                    return@collect
+                }
+                if (state.sourceCount != 1) return@collect
+                if (device.connectionState.value != ConnectionState.AVAILABLE) return@collect
+                val now = System.currentTimeMillis()
+                if (now - (lastTipiAttempt[mac] ?: 0L) < 10_000) return@collect
+                if (!tipiAttemptedWhileWorn.add(mac)) return@collect
+                if (!XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)) return@collect
+
+                lastTipiAttempt[mac] = now
+                Log.i(TAG, "device ${mac.toRedactedString()} is in ear with one other host (${state.state}), joining as second host")
+                launch {
+                    if (device.connect()) {
+                        device.connectAudio()
+                    } else {
+                        // the AirPods may still have been waking up; allow a retry after the cooldown
+                        tipiAttemptedWhileWorn.remove(mac)
+                    }
+                }
             }
         }
     }

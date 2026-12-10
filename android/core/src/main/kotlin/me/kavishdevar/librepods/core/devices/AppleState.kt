@@ -23,6 +23,7 @@ data class AppleState(
     val owns: Boolean = true,
 
     val state: AccessoryState = AccessoryState.Unknown, // from BLE
+    val sourceCount: Int = 0, // hosts the accessory is connected to, from BLE
     val caseLidOpen: Boolean = false,
     val lastDisconnected: Long = -1L,
 
