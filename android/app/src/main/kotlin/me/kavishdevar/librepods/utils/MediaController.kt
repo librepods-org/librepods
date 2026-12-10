@@ -60,6 +60,17 @@ object MediaController {
     private var conversationAwarenessPauseMusic: Boolean = false
 
     var recentlyLostOwnership: Boolean = false
+    private val clearRecentlyLostOwnershipRunnable = Runnable {
+        recentlyLostOwnership = false
+    }
+
+    // The debounce below drops every callback of a burst but the first, and the first is rarely
+    // the one that says playback started. Look again once the burst is over.
+    private val reevaluatePlaybackRunnable: Runnable = Runnable {
+        if (this::audioManager.isInitialized) {
+            cb.onPlaybackConfigChanged(audioManager.activePlaybackConfigurations)
+        }
+    }
 
     private var lastPlayWithReplay: Boolean = false
     private var lastPlayTime: Long = 0L
@@ -70,12 +81,13 @@ object MediaController {
 
     fun initialize(audioManager: AudioManager, sharedPreferences: SharedPreferences, localMac: String?, musicPlayed: () -> Unit) {
         this.localMac = localMac
+        // set on every call: a recreated service passes a callback bound to the new instance
+        this.musicPlayed = musicPlayed
         if (this::audioManager.isInitialized) {
             return
         }
         this.audioManager = audioManager
         this.sharedPreferences = sharedPreferences
-        this.musicPlayed = MediaController.musicPlayed
         Log.d("MediaController", "Initializing MediaController")
         relativeVolume = sharedPreferences.getBoolean("relative_conversation_awareness_volume", false)
         conversationAwarenessVolume = sharedPreferences.getInt("conversation_awareness_volume", (audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 0.4).toInt())
@@ -100,7 +112,25 @@ object MediaController {
         audioManager.registerAudioPlaybackCallback(cb, null)
     }
 
-    val cb = object : AudioManager.AudioPlaybackCallback() {
+    /**
+     * Another device took the AirPods. Pause, and keep the pause from being read as the user
+     * stopping playback: the next play has to count as new so it triggers [musicPlayed].
+     */
+    fun onOwnershipLost() {
+        // the playback callback runs on the main looper; keep all state changes there
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { onOwnershipLost() }
+            return
+        }
+        recentlyLostOwnership = true
+        handler.removeCallbacks(clearRecentlyLostOwnershipRunnable)
+        handler.postDelayed(clearRecentlyLostOwnershipRunnable, 3000L)
+        sendPause(force = true)
+        pausedForOtherDevice = true
+        lastKnownIsMusicActive = false
+    }
+
+    val cb: AudioManager.AudioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             super.onPlaybackConfigChanged(configs)
             val now = SystemClock.uptimeMillis()
@@ -118,35 +148,33 @@ object MediaController {
             if (now - lastPlaybackCallbackAt < PLAYBACK_DEBOUNCE_MS) {
                 Log.d("MediaController", "Ignoring playback callback due to debounce (${now - lastPlaybackCallbackAt}ms)")
                 lastPlaybackCallbackAt = now
+                handler.removeCallbacks(reevaluatePlaybackRunnable)
+                handler.postDelayed(reevaluatePlaybackRunnable, PLAYBACK_DEBOUNCE_MS)
                 return
             }
             lastPlaybackCallbackAt = now
+            handler.removeCallbacks(reevaluatePlaybackRunnable)
 
             if (now - lastSelfActionAt < SELF_ACTION_IGNORE_MS) {
                 Log.d("MediaController", "Ignoring playback callback because it's likely caused by our own action (${now - lastSelfActionAt}ms since last self-action)")
-                lastKnownIsMusicActive = isActive
+                // Don't record a stale true while a pause-for-other-device is still draining.
+                lastKnownIsMusicActive = if (pausedForOtherDevice) false else isActive
                 return
             }
 
             Log.d("MediaController", "Configs received: ${configs?.size ?: 0} configurations")
-            val currentActiveContentTypes = configs?.flatMap { config ->
-                Log.d("MediaController", "Processing config: ${config}, audioAttributes: ${config.audioAttributes}")
-                config.audioAttributes?.let { attrs ->
-                    val contentType = attrs.contentType
-                    Log.d("MediaController", "Config content type: $contentType")
-                    listOf(contentType)
-                } ?: run {
-                    Log.d("MediaController", "Config has no audioAttributes")
-                    emptyList()
-                }
-            }?.toSet() ?: emptySet()
-
-            Log.d("MediaController", "Current active content types: $currentActiveContentTypes")
-
-            val hasNewMusicOrMovie = currentActiveContentTypes.any { contentType ->
+            // Many players (podcasts, audiobooks, some video apps) tag media playback as speech or
+            // unknown content, so also count anything with media usage.
+            val hasNewMusicOrMovie = configs?.any { config ->
+                Log.d("MediaController", "Processing config: $config, audioAttributes: ${config.audioAttributes}")
+                val attrs = config.audioAttributes ?: return@any false
+                val contentType = attrs.contentType
                 contentType == android.media.AudioAttributes.CONTENT_TYPE_MUSIC ||
-                contentType == android.media.AudioAttributes.CONTENT_TYPE_MOVIE
-            }
+                    contentType == android.media.AudioAttributes.CONTENT_TYPE_MOVIE ||
+                    (attrs.usage == android.media.AudioAttributes.USAGE_MEDIA &&
+                        (contentType == android.media.AudioAttributes.CONTENT_TYPE_SPEECH ||
+                            contentType == android.media.AudioAttributes.CONTENT_TYPE_UNKNOWN))
+            } == true
 
             Log.d("MediaController", "Has new music or movie: $hasNewMusicOrMovie")
 
@@ -154,6 +182,7 @@ object MediaController {
                 handler.removeCallbacks(clearPausedForOtherDeviceRunnable)
                 handler.postDelayed(clearPausedForOtherDeviceRunnable, PAUSED_FOR_OTHER_DEVICE_CLEAR_MS)
 
+                var tookOver = false
                 if (isActive) {
                     Log.d("MediaController", "Detected play while pausedForOtherDevice; attempting to take over")
                     if (!recentlyLostOwnership && hasNewMusicOrMovie) {
@@ -163,6 +192,7 @@ object MediaController {
 //                            TODO
 //                            ServiceManager.getService()?.takeOver("music")
                             musicPlayed()
+                            tookOver = true
                         }
                     } else {
                         Log.d("MediaController", "Skipping take-over due to recent ownership loss or no new music/movie")
@@ -171,8 +201,14 @@ object MediaController {
                     Log.d("MediaController", "Still not active while pausedForOtherDevice; will clear state after timeout")
                 }
 
-                lastKnownIsMusicActive = isActive
+                // Only remember playback we acted on, so a play we skipped still counts as new.
+                lastKnownIsMusicActive = tookOver
                 return
+            }
+
+            if (isActive && !pausedWhileTakingOver && iPausedTheMedia) {
+                Log.d("MediaController", "User resumed playback manually; clearing stale iPausedTheMedia")
+                iPausedTheMedia = false
             }
 
             if (configs != null && !iPausedTheMedia) {
@@ -191,6 +227,7 @@ object MediaController {
             }
 
             Log.d("MediaController", "pausedWhileTakingOver: $pausedWhileTakingOver")
+            var skippedForRecentLoss = false
             if (!pausedWhileTakingOver && isActive && hasNewMusicOrMovie) {
                 if (lastKnownIsMusicActive != true) {
                     if (!recentlyLostOwnership) {
@@ -199,12 +236,13 @@ object MediaController {
 //                        ServiceManager.getService()?.takeOver("music")
                         musicPlayed()
                     } else {
+                        skippedForRecentLoss = true
                         Log.d("MediaController", "Skipping take-over due to recent ownership loss")
                     }
                 }
             }
 
-            lastKnownIsMusicActive = hasNewMusicOrMovie && isActive
+            lastKnownIsMusicActive = hasNewMusicOrMovie && isActive && !skippedForRecentLoss
         }
     }
 

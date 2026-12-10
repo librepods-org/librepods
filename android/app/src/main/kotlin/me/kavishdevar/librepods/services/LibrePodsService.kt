@@ -43,6 +43,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -50,6 +52,7 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.EldDecoder
 import me.kavishdevar.librepods.audio.WavWriter
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.bluetooth.ble.BLEManager
@@ -562,6 +565,7 @@ class LibrePodsService: Service() {
                 observeAppleMetadata(device)
                 observeAppleMicrophoneFrames(device)
                 observeTipiAutoConnect(device)
+                observeAppleOwnership(device)
             }
         }
 
@@ -604,6 +608,36 @@ class LibrePodsService: Service() {
 
                 previousConnectionState = state
             }
+        }
+    }
+
+    /**
+     * Pauses local playback when another device takes the AirPods, either by telling us so over
+     * smart routing (SetOwnershipToFalse) or by the AirPods withdrawing ownership. Only a real
+     * 1 -> 0 transition counts: the first OWNS_CONNECTION after connecting is often 0 because
+     * the other host owns the AirPods, and pausing for that would be spurious.
+     */
+    private fun observeAppleOwnership(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            device.events.collect { event ->
+                if (event is AppleEvent.OwnershipToFalseRequest) {
+                    Log.i(TAG, "ownership of ${device.macAddress.toRedactedString()} handed to another device (reverse: ${event.reverseTapped})")
+                    MediaController.onOwnershipLost()
+                }
+            }
+        }
+        serviceCoroutineScope.launch {
+            var previous: Byte? = null
+            device.state
+                .map { it.controlStates[ControlCommandIdentifier.OWNS_CONNECTION]?.firstOrNull() }
+                .distinctUntilChanged()
+                .collect { owns ->
+                    if (previous == 0x01.toByte() && owns == 0x00.toByte()) {
+                        Log.i(TAG, "lost ownership of ${device.macAddress.toRedactedString()}")
+                        MediaController.onOwnershipLost()
+                    }
+                    previous = owns
+                }
         }
     }
 
