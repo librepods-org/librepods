@@ -693,42 +693,8 @@ class AACPManager(private val device: AppleDevice) {
             return false
         }
 
-        Log.d(TAG, "SELFMAC: ${selfMacAddress}, TARGETMAC: $targetMacAddress")
-        Log.d(TAG, "Sending Media Information packet to $targetMacAddress")
-
-        val buffer = ByteBuffer.allocate(116)
-
-        buffer.put(
-            targetMacAddress.split(":").map { it.toInt(16).toByte() }.toByteArray().reversedArray()
-        )
-        buffer.put(byteArrayOf(0x6C, 0x00))
-        buffer.put(byteArrayOf(0x01, 0xE5.toByte(), 0x4A))
-        buffer.put("playingApp".toByteArray())
-        buffer.put(0x42)
-        buffer.put("NA".toByteArray())
-        buffer.put(0x52)
-        buffer.put("hostStreamingState".toByteArray())
-        buffer.put(0x42)
-        buffer.put("NO".toByteArray())
-        buffer.put(0x49)
-        buffer.put("btAddress".toByteArray())
-        buffer.put(0x51)
-        buffer.put(selfMacAddress.toByteArray())
-        buffer.put(0x46)
-        buffer.put("btName".toByteArray())
-        buffer.put(0x47)
-        buffer.put("Android".toByteArray())
-        buffer.put(0x58)
-        buffer.put("otherDevice".toByteArray())
-        buffer.put("AudioCategory".toByteArray())
-        buffer.put(byteArrayOf(0x30, 0x64))
-
-        val packet = AACPPacket.createUnknownPacket(
-            opcode = MessageOpcode.SMART_ROUTING,
-            payload = buffer.array()
-        )
-
-        return sendPacket(packet)
+        Log.d(TAG, "Sending Media Information (new device) packet to $targetMacAddress")
+        return sendRelayMessage(targetMacAddress, mediaInformation(selfMacAddress, streamingState = false))
     }
 
     fun sendHijackRequest(selfMacAddress: String): Boolean {
@@ -789,44 +755,68 @@ class AACPManager(private val device: AppleDevice) {
             Log.w(TAG, "Cannot send Media Information packet: No connected device found")
             return false
         }
-        Log.d(TAG, "Sending Media Information packet to $targetMac")
+        Log.d(TAG, "Sending Media Information packet to $targetMac, streaming: $streamingState")
+        return sendRelayMessage(targetMac.value, mediaInformation(selfMacAddress, streamingState))
+    }
 
-        val buffer = ByteBuffer.allocate(138)
-        buffer.put(
-            targetMac.value.split(":").map { it.toInt(16).toByte() }.toByteArray().reversedArray()
-        )
-        buffer.put(
-            byteArrayOf(
-                0x82.toByte(), // related to the length
-                0x00
+    /**
+     * The audio state the other connected device arbitrates against. Mirrors what macOS itself
+     * sends, keys included.
+     */
+    private fun mediaInformation(selfMacAddress: String, streamingState: Boolean): Map<String, Any> = linkedMapOf(
+        // hardcoding the package name for now, aforementioned reason
+        "playingApp" to if (streamingState) "com.google.ios.youtube" else "NA",
+        "hostStreamingState" to if (streamingState) "YES" else "NO",
+        "btAddress" to selfMacAddress,
+        // if set to iPad, shows "Moved to iPad", but most likely we're running on a phone.
+        // setting to anything else of the same length will show iPhone instead.
+        "btName" to "Android",
+        // macOS reports 100 when idle, 201 for system sounds and 301 for media, and will not
+        // take the AirPods from a device reporting a higher category than its own
+        "otherDeviceAudioCategory" to if (streamingState) 301 else 100
+    )
+
+    /**
+     * Relays [message] to the other connected device. macOS drops a message it cannot parse as
+     * OPACK ("Unable to decode relay message") and goes on believing the last state it did
+     * understand, so this is encoded rather than assembled by hand.
+     */
+    private fun sendRelayMessage(targetMacAddress: String, message: Map<String, Any>): Boolean {
+        val body = byteArrayOf(0x01) + opack(message)
+        val payload = targetMacAddress.split(":").map { it.toInt(16).toByte() }.toByteArray().reversedArray() +
+            byteArrayOf(body.size.toByte(), (body.size shr 8).toByte()) +
+            body
+        return sendPacket(
+            AACPPacket.createUnknownPacket(
+                opcode = MessageOpcode.SMART_ROUTING,
+                payload = payload
             )
         )
-        buffer.put(byteArrayOf(0x01, 0xE5.toByte(), 0x4A)) // unknown, constant
-        buffer.put("PlayingApp".toByteArray())
-        buffer.put(byteArrayOf(0x56)) // 'V', seems like an identifier or a separator
-        buffer.put("com.google.ios.youtube".toByteArray()) // package name, hardcoding for now, aforementioned reason
-        buffer.put(byteArrayOf(0x52)) // 'R'
-        buffer.put("HostStreamingState".toByteArray())
-        buffer.put(byteArrayOf(0x42)) // 'B'
-        buffer.put((if (streamingState) "YES" else "NO").toByteArray()) // streaming state
-        buffer.put(0x49) // 'I'
-        buffer.put("btAddress".toByteArray()) // self MAC
-        buffer.put(0x51) // 'Q'
-        buffer.put(selfMacAddress.toByteArray()) // self MAC
-        buffer.put("btName".toByteArray()) // self name
-        buffer.put(0x47) // 'D'
-        buffer.put("Android".toByteArray()) // if set to iPad, shows "Moved to iPad", but most likely we're running on a phone. setting to anything else of the same length will show iPhone instead.
-        buffer.put(0x58) // 'X'
-        buffer.put("otherDevice".toByteArray())
-        buffer.put("AudioCategory".toByteArray())
-        buffer.put(byteArrayOf(0x31, 0x2D, 0x01))
+    }
 
-        val packet = AACPPacket.createUnknownPacket(
-            opcode = MessageOpcode.SMART_ROUTING,
-            payload = buffer.array()
-        )
-
-        return sendPacket(packet)
+    /** The subset of Apple's OPACK encoding that relay messages use. */
+    private fun opack(value: Any): ByteArray = when (value) {
+        is Boolean -> byteArrayOf(if (value) 0x01 else 0x02)
+        is Int -> when (value) {
+            in 0..39 -> byteArrayOf((0x08 + value).toByte())
+            in Byte.MIN_VALUE..Byte.MAX_VALUE -> byteArrayOf(0x30, value.toByte())
+            in Short.MIN_VALUE..Short.MAX_VALUE -> byteArrayOf(0x31, value.toByte(), (value shr 8).toByte())
+            else -> byteArrayOf(0x32) + ByteArray(4) { (value shr (8 * it)).toByte() }
+        }
+        is String -> value.toByteArray().let {
+            when {
+                it.size <= 32 -> byteArrayOf((0x40 + it.size).toByte()) + it
+                it.size <= 0xFF -> byteArrayOf(0x61, it.size.toByte()) + it
+                else -> throw IllegalArgumentException("string too long for a relay message")
+            }
+        }
+        is Map<*, *> -> {
+            require(value.size < 15) { "dictionary too large for a relay message" }
+            value.entries.fold(byteArrayOf((0xE0 + value.size).toByte())) { bytes, (k, v) ->
+                bytes + opack(k!!) + opack(v!!)
+            }
+        }
+        else -> throw IllegalArgumentException("cannot encode ${value::class}")
     }
 
     fun sendSmartRoutingShowUI(selfMacAddress: String): Boolean {
