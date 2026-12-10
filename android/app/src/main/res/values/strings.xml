@@ -161,6 +161,8 @@
     <string name="use_alternate_head_tracking_packets_description">Enable this if head tracking doesn\'t work for you. This sends different data to AirPods for requesting/stopping head tracking data.</string>
     <string name="act_as_an_apple_device">Act as an Apple device</string>
     <string name="act_as_an_apple_device_description">Enables multi-device connectivity and Accessibility features like customizing transparency mode (amplification, tone, ambient noise reduction, conversation boost, and EQ)</string>
+    <string name="hfp_xapl_fix">Fix call audio (HFP) reconnect loop</string>
+    <string name="hfp_xapl_fix_description">Recent AirPods firmware sends a malformed battery report over the hands-free profile that makes Android drop and reconnect it every few seconds. This stops AirPods from sending it. Battery levels are unaffected. Applies the next time your AirPods connect.</string>
     <string name="act_as_an_apple_device_warning">Might be unstable!! A maximum of two devices can be connected to your AirPods. If you are using with an Apple device like an iPad or Mac, then please connect that device first and then your Android.</string>
     <string name="reset_hook_offset">Reset Hook Offset</string>
     <string name="reset_hook_offset_description">This will clear the current hook offset and require you to go through the setup process again. Are you sure you want to continue?</string>

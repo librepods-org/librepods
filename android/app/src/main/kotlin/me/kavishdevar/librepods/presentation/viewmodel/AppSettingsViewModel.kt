@@ -12,6 +12,7 @@ import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.repository.AppDataRepository
 import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
+import me.kavishdevar.librepods.utils.HFP_XAPL_FIX_PREF
 
 data class AppUiState(
     val state: AppStateEntity = AppStateEntity(),
@@ -19,6 +20,7 @@ data class AppUiState(
 
     val accessibilityServiceAvailable: Boolean = false,
     val vendorIdHook: Boolean = false,
+    val hfpXaplFix: Boolean = true,
     val isPremium: Boolean = false,
 
     val showResetDialog: Boolean = false,
@@ -34,6 +36,10 @@ class AppSettingsViewModel(
         xposedRemotePref.getBoolean("vendor_id_hook", false)
     )
 
+    private val hfpXaplFix = MutableStateFlow(
+        xposedRemotePref.getBoolean(HFP_XAPL_FIX_PREF, true)
+    )
+
     private var _showResetDialog = MutableStateFlow(false)
 
     private val appData = combine(
@@ -45,9 +51,10 @@ class AppSettingsViewModel(
 
     private val extras = combine(
         vendorIdHook,
+        hfpXaplFix,
         LibrePodsAccessibilityService.instance,
-    ) {
-        Pair(vendorIdHook, LibrePodsAccessibilityService.instance)
+    ) { vendorIdHook, hfpXaplFix, accessibilityService ->
+        Triple(vendorIdHook, hfpXaplFix, accessibilityService)
     }
 
     val uiState = combine(
@@ -55,13 +62,14 @@ class AppSettingsViewModel(
         BillingManager.provider.isPremium,
         extras,
         _showResetDialog
-    ) { (state, settings), isPremium, (vendorIdHook, accessibilityService), _showResetDialog ->
+    ) { (state, settings), isPremium, (vendorIdHook, hfpXaplFix, accessibilityService), _showResetDialog ->
         AppUiState(
             state = state,
             settings = settings,
             isPremium = isPremium,
-            vendorIdHook = vendorIdHook.value,
-            accessibilityServiceAvailable = accessibilityService.value != null,
+            vendorIdHook = vendorIdHook,
+            hfpXaplFix = hfpXaplFix,
+            accessibilityServiceAvailable = accessibilityService != null,
             showResetDialog = _showResetDialog
         )
     }.stateIn(
@@ -72,6 +80,7 @@ class AppSettingsViewModel(
             settings = appDataRepository.settings.value,
             isPremium = BillingManager.provider.isPremium.value,
             vendorIdHook = vendorIdHook.value,
+            hfpXaplFix = hfpXaplFix.value,
             accessibilityServiceAvailable = LibrePodsAccessibilityService.instance.value != null,
             showResetDialog = _showResetDialog.value
         )
@@ -88,6 +97,11 @@ class AppSettingsViewModel(
     fun setVendorIdHook(enabled: Boolean) {
         xposedRemotePref.putBoolean("vendor_id_hook", enabled)
         vendorIdHook.value = enabled
+    }
+
+    fun setHfpXaplFix(enabled: Boolean) {
+        xposedRemotePref.putBoolean(HFP_XAPL_FIX_PREF, enabled)
+        hfpXaplFix.value = enabled
     }
 
     fun showResetDialog() {

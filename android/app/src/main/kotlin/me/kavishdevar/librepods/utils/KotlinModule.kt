@@ -13,6 +13,10 @@ import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 
 private const val TAG = "LibrePodsHook"
 
+const val HFP_XAPL_FIX_PREF = "hfp_xapl_fix"
+private const val XAPL_RESPONSE_PREFIX = "+XAPL=iPhone,"
+private const val XAPL_RESPONSE_NO_FEATURES = "+XAPL=iPhone,0"
+
 @SuppressLint("DiscouragedApi", "PrivateApi")
 class KotlinModule: XposedModule() {
     override fun onModuleLoaded(param: ModuleLoadedParam) {
@@ -25,6 +29,7 @@ class KotlinModule: XposedModule() {
         log(Log.INFO, TAG, "onPackageLoaded :: ${param.packageName}")
 
         if (param.packageName == "com.google.android.bluetooth" || param.packageName == "com.android.bluetooth") {
+            if (param.isFirstPackage) hookHfpXaplResponse(param)
             log(Log.INFO, TAG, "Bluetooth app detected, hooking l2c_fcr_chk_chan_modes")
             try {
                 if (param.isFirstPackage) {
@@ -74,6 +79,58 @@ class KotlinModule: XposedModule() {
 
         if (param.packageName == "com.android.settings") {
             hookSettingsController(param, "com.android.settings.bluetooth.AdvancedBluetoothDetailsHeaderController")
+        }
+    }
+
+    /**
+     * AirPods firmware 9A348 and newer answer AOSP's hardcoded `+XAPL=iPhone,2` (bit 1 = "host
+     * accepts battery reports") with an `AT+IPHONEACCEV=...` that has no trailing CR. AOSP's AT
+     * parser buffers until CR, never replies OK, and the AirPods drop the HFP RFCOMM link ~10 s
+     * later and retry forever (librepods-org/librepods#782).
+     *
+     * Advertising no XAPL features (`+XAPL=iPhone,0`) keeps the AirPods from sending
+     * IPHONEACCEV at all. Battery levels still arrive over AACP.
+     */
+    private fun hookHfpXaplResponse(param: PackageLoadedParam) {
+        try {
+            val nativeInterface = Class.forName(
+                "com.android.bluetooth.hfp.HeadsetNativeInterface", false, param.defaultClassLoader
+            )
+            // atResponseString(BluetoothDevice, String) and, in case R8 inlined that wrapper into
+            // its callers, atResponseStringNative(String, byte[]).
+            val candidates = nativeInterface.declaredMethods.filter { method ->
+                method.name.startsWith("atResponseString") &&
+                    method.parameterTypes.contains(String::class.java)
+            }
+            val targets = candidates.filter { it.name == "atResponseString" }.ifEmpty { candidates }
+            if (targets.isEmpty()) {
+                log(
+                    Log.ERROR, TAG,
+                    "HFP XAPL fix: no atResponseString* in HeadsetNativeInterface, found: " +
+                        nativeInterface.declaredMethods.joinToString { it.name }
+                )
+                return
+            }
+            val prefs = getRemotePreferences("me.kavishdevar.librepods")
+            for (method in targets) {
+                val stringIndex = method.parameterTypes.indexOf(String::class.java)
+                hook(method).intercept { chain ->
+                    val response = chain.args[stringIndex] as? String
+                    if (response == null || !response.startsWith(XAPL_RESPONSE_PREFIX) ||
+                        response == XAPL_RESPONSE_NO_FEATURES ||
+                        !prefs.getBoolean(HFP_XAPL_FIX_PREF, true)
+                    ) {
+                        return@intercept chain.proceed()
+                    }
+                    log(Log.INFO, TAG, "HFP XAPL fix: $response -> $XAPL_RESPONSE_NO_FEATURES")
+                    val args = chain.args.toTypedArray()
+                    args[stringIndex] = XAPL_RESPONSE_NO_FEATURES
+                    chain.proceed(args)
+                }
+                log(Log.INFO, TAG, "HFP XAPL fix: hooked ${method.name}")
+            }
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "HFP XAPL fix: failed to hook: $e")
         }
     }
 
