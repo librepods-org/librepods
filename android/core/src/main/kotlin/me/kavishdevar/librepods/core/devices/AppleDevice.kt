@@ -143,17 +143,7 @@ class AppleDevice(
             ConnectionState.CONNECTING
         }
 
-        val success = aacp.connect() // && att.connect()
-
-        CoroutineScope(Dispatchers.IO).launch {
-            _state.update {
-                it.copy(
-                    loudSoundReductionEnabled = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)?.getOrNull(0)?.toInt() == 1,
-                    transparencyData = readATTCharacteristic(ATTHandle.TRANSPARENCY)?: byteArrayOf(),
-                    hearingAidData = readATTCharacteristic(ATTHandle.HEARING_AID)?: byteArrayOf()
-                )
-            }
-        }
+        val success = aacp.connect()
 
         _connectionState.update {
             if (success) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED
@@ -176,7 +166,7 @@ class AppleDevice(
         }
 
         aacp.disconnect()
-//        att.disconnect()
+        att.stop()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
             try {
@@ -208,8 +198,29 @@ class AppleDevice(
         return success
     }
 
-    // can't use att notifications; keeping ATT connected causes airpods to disconnect every few seconds for some reason
-    // we will poll the characteristic every 1 seconds instead.
+    /**
+     * Makes the ATT characteristics (transparency, hearing aid, loud sound reduction) available and
+     * reads their current values. The AirPods only serve ATT over BR/EDR to a host that presents
+     * Apple's vendor ID, so call this only with the vendor ID hook enabled.
+     */
+    fun startATT() {
+        att.start()
+        CoroutineScope(Dispatchers.IO).launch {
+            val loudSoundReduction = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)
+            val transparency = readATTCharacteristic(ATTHandle.TRANSPARENCY)
+            val hearingAid = readATTCharacteristic(ATTHandle.HEARING_AID)
+            _state.update {
+                it.copy(
+                    loudSoundReductionEnabled = loudSoundReduction?.getOrNull(0)?.toInt() == 1,
+                    transparencyData = transparency ?: it.transparencyData,
+                    hearingAidData = hearingAid ?: it.hearingAidData
+                )
+            }
+        }
+    }
+
+    // polls instead of subscribing to notifications: ATTManager only keeps a bearer open when the
+    // AirPods opened it, see there.
     fun observeATTCharacteristic(handle: ATTHandle): Job = CoroutineScope(Dispatchers.IO).launch {
         while (true) {
             val value = readATTCharacteristic(handle)

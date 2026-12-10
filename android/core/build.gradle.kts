@@ -58,4 +58,5 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.serialization.cbor)
     implementation(libs.protobuf.kotlin)
+    implementation(libs.hiddenapibypass)
 }

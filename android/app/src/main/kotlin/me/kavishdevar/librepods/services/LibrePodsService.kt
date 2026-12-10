@@ -43,6 +43,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -50,6 +52,7 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.EldDecoder
 import me.kavishdevar.librepods.audio.WavWriter
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.bluetooth.ble.BLEManager
@@ -71,6 +74,7 @@ import me.kavishdevar.librepods.core.devices.format
 import me.kavishdevar.librepods.core.devices.hasSameState
 import me.kavishdevar.librepods.core.utils.redactMac
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
+import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
@@ -80,6 +84,7 @@ import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.utils.MediaController
 import me.kavishdevar.librepods.utils.calculateLevel
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.collections.getOrNull
 import kotlin.time.Duration
 import kotlin.time.toJavaInstant
@@ -275,6 +280,7 @@ class LibrePodsService: Service() {
         bleManager.start()
 
         MediaController.initialize(
+            context = applicationContext,
             audioManager = getSystemService(AudioManager::class.java),
             sharedPreferences = getSharedPreferences("settings", MODE_PRIVATE),
             localMac = null, // TODO: smart routing. MAC_ADDRESS message gives host mac?,
@@ -559,6 +565,8 @@ class LibrePodsService: Service() {
                 observeAppleSettings(device)
                 observeAppleMetadata(device)
                 observeAppleMicrophoneFrames(device)
+                observeTipiAutoConnect(device)
+                observeAppleOwnership(device)
             }
         }
 
@@ -590,7 +598,84 @@ class LibrePodsService: Service() {
                     }
                 }
 
+                if (
+                    device is AppleDevice &&
+                    previousConnectionState != ConnectionState.CONNECTED &&
+                    state == ConnectionState.CONNECTED &&
+                    XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)
+                ) {
+                    device.startATT()
+                }
+
                 previousConnectionState = state
+            }
+        }
+    }
+
+    /**
+     * Pauses local playback when another device takes the AirPods, either by telling us so over
+     * smart routing (SetOwnershipToFalse) or by the AirPods withdrawing ownership. Only a real
+     * 1 -> 0 transition counts: the first OWNS_CONNECTION after connecting is often 0 because
+     * the other host owns the AirPods, and pausing for that would be spurious.
+     */
+    private fun observeAppleOwnership(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            device.events.collect { event ->
+                if (event is AppleEvent.OwnershipToFalseRequest) {
+                    Log.i(TAG, "ownership of ${device.macAddress.toRedactedString()} handed to another device (reverse: ${event.reverseTapped})")
+                    MediaController.onOwnershipLost()
+                }
+            }
+        }
+        serviceCoroutineScope.launch {
+            var previous: Byte? = null
+            device.state
+                .map { it.controlStates[ControlCommandIdentifier.OWNS_CONNECTION]?.firstOrNull() }
+                .distinctUntilChanged()
+                .collect { owns ->
+                    if (previous == 0x01.toByte() && owns == 0x00.toByte()) {
+                        Log.i(TAG, "lost ownership of ${device.macAddress.toRedactedString()}")
+                        MediaController.onOwnershipLost()
+                    }
+                    previous = owns
+                }
+        }
+    }
+
+    private val tipiAttemptedWhileWorn = ConcurrentHashMap.newKeySet<MacAddress>()
+    private val lastTipiAttempt = ConcurrentHashMap<MacAddress, Long>()
+
+    /**
+     * When the AirPods are in ear but connected to only one other host (e.g. a Mac that took them
+     * out of the case first), join as the second multipoint ("TiPi") host without claiming
+     * ownership, so that audio can be handed to this device later. Needs the vendor ID hook: the
+     * AirPods only treat Apple hosts as multipoint peers. Once per wear session.
+     */
+    private fun observeTipiAutoConnect(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            device.state.collect { state ->
+                val mac = device.macAddress
+                if (state.componentState.none { it.status == ComponentStatus.IN_EAR }) {
+                    tipiAttemptedWhileWorn.remove(mac)
+                    return@collect
+                }
+                if (state.sourceCount != 1) return@collect
+                if (device.connectionState.value != ConnectionState.AVAILABLE) return@collect
+                val now = System.currentTimeMillis()
+                if (now - (lastTipiAttempt[mac] ?: 0L) < 10_000) return@collect
+                if (!tipiAttemptedWhileWorn.add(mac)) return@collect
+                if (!XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)) return@collect
+
+                lastTipiAttempt[mac] = now
+                Log.i(TAG, "device ${mac.toRedactedString()} is in ear with one other host (${state.state}), joining as second host")
+                launch {
+                    if (device.connect()) {
+                        device.connectAudio()
+                    } else {
+                        // the AirPods may still have been waking up; allow a retry after the cooldown
+                        tipiAttemptedWhileWorn.remove(mac)
+                    }
+                }
             }
         }
     }

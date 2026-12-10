@@ -192,5 +192,8 @@
     </application>
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- media key bridge receiver registered by the Xposed hook (see KotlinModule) -->
+        <package android:name="com.google.android.bluetooth" />
+        <package android:name="com.android.bluetooth" />
     </queries>
 </manifest>

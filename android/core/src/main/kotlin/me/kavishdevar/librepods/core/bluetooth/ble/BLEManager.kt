@@ -276,6 +276,7 @@ class BLEManager(
         val lid = data[8].toInt() and 0xFF
         val color = DeviceColor.fromProximity(data[9])
         val state = AccessoryState.fromProximity(data[10])
+        val sourceCount = AccessoryState.sourceCountFromProximity(data[10])
 
         val primaryLeft = ((status shr 5) and 0x01) == 1
         val thisInCase = ((status shr 6) and 0x01) == 1
@@ -348,13 +349,14 @@ class BLEManager(
                 Log.d(TAG, "primary component changed for ${device.macAddress.toRedactedString()}: ${if (primaryLeft) DeviceComponent.LEFT else DeviceComponent.RIGHT}")
             }
 
-            if (previousState.state != state) {
+            if (previousState.state != state || previousState.sourceCount != sourceCount) {
                 device.updateState { appleState ->
                     appleState.copy(
-                        state = state
+                        state = state,
+                        sourceCount = sourceCount
                     )
                 }
-                Log.d(TAG, "state changed for ${device.macAddress.toRedactedString()}: $state")
+                Log.d(TAG, "state changed for ${device.macAddress.toRedactedString()}: $state, sources: $sourceCount")
             }
 
             if (previousState.caseLidOpen != lidOpen) {
