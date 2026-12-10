@@ -20,9 +20,15 @@
 
 package me.kavishdevar.librepods.utils
 
+import android.app.Activity
+import android.app.BroadcastOptions
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -34,6 +40,8 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 object MediaController {
     private var initialVolume: Int? = null
     private lateinit var audioManager: AudioManager
+    private var appContext: Context? = null
+    private var bluetoothPackageName: String? = null
     var iPausedTheMedia = false
     var userPlayedTheMedia = false
     private lateinit var sharedPreferences: SharedPreferences
@@ -79,7 +87,11 @@ object MediaController {
 
     private var musicPlayed: () -> Unit = {}
 
-    fun initialize(audioManager: AudioManager, sharedPreferences: SharedPreferences, localMac: String?, musicPlayed: () -> Unit) {
+    fun initialize(context: Context, audioManager: AudioManager, sharedPreferences: SharedPreferences, localMac: String?, musicPlayed: () -> Unit) {
+        if (appContext == null) {
+            appContext = context.applicationContext
+            bluetoothPackageName = resolveBluetoothPackageName(context.applicationContext)
+        }
         this.localMac = localMac
         // set on every call: a recreated service passes a callback bound to the new instance
         this.musicPlayed = musicPlayed
@@ -262,40 +274,69 @@ object MediaController {
         }
     }
 
+    private fun resolveBluetoothPackageName(context: Context): String? =
+        listOf("com.google.android.bluetooth", "com.android.bluetooth").firstOrNull { pkg ->
+            try {
+                context.packageManager.getPackageInfo(pkg, 0)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+    private fun dispatchMediaKeyLocally(keyCode: Int) {
+        audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        lastSelfActionAt = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * Sends the key through the media key bridge LibrePods' Xposed hook registers in the
+     * Bluetooth process (see KotlinModule.hookMediaKeyBridge), so the resumed player gets
+     * While-In-Use FGS privileges and Android 17 doesn't mute it. Falls back to dispatching it
+     * ourselves when the bridge isn't there (hook inactive, or below API 34).
+     */
+    private fun dispatchMediaKey(keyCode: Int) {
+        lastSelfActionAt = SystemClock.uptimeMillis()
+        val context = appContext
+        val bluetoothPackage = bluetoothPackageName
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || context == null || bluetoothPackage == null) {
+            dispatchMediaKeyLocally(keyCode)
+            return
+        }
+        context.sendOrderedBroadcast(
+            Intent(ACTION_DISPATCH_MEDIA_KEY)
+                .setPackage(bluetoothPackage)
+                .putExtra(EXTRA_MEDIA_KEY_CODE, keyCode),
+            null,
+            BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle(),
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (resultCode == Activity.RESULT_OK) {
+                        lastSelfActionAt = SystemClock.uptimeMillis()
+                    } else {
+                        Log.d("MediaController", "media key bridge didn't handle keyCode=$keyCode, dispatching locally")
+                        dispatchMediaKeyLocally(keyCode)
+                    }
+                }
+            },
+            handler,
+            Activity.RESULT_CANCELED,
+            null,
+            null
+        )
+    }
+
     @Synchronized
     fun sendPreviousTrack() {
         Log.d("MediaController", "Sending previous track")
-        audioManager.dispatchMediaKeyEvent(
-            KeyEvent(
-                KeyEvent.ACTION_DOWN,
-                KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            )
-        )
-        audioManager.dispatchMediaKeyEvent(
-            KeyEvent(
-                KeyEvent.ACTION_UP,
-                KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            )
-        )
-        lastSelfActionAt = SystemClock.uptimeMillis()
+        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
     }
 
     @Synchronized
     fun sendNextTrack() {
         Log.d("MediaController", "Sending next track")
-        audioManager.dispatchMediaKeyEvent(
-            KeyEvent(
-                KeyEvent.ACTION_DOWN,
-                KeyEvent.KEYCODE_MEDIA_NEXT
-            )
-        )
-        audioManager.dispatchMediaKeyEvent(
-            KeyEvent(
-                KeyEvent.ACTION_UP,
-                KeyEvent.KEYCODE_MEDIA_NEXT
-            )
-        )
-        lastSelfActionAt = SystemClock.uptimeMillis()
+        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
     }
 
     @Synchronized
@@ -304,19 +345,7 @@ object MediaController {
         if ((audioManager.isMusicActive) && (!userPlayedTheMedia || force)) {
             iPausedTheMedia = if (force) audioManager.isMusicActive else true
             userPlayedTheMedia = false
-            audioManager.dispatchMediaKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_DOWN,
-                    KeyEvent.KEYCODE_MEDIA_PAUSE
-                )
-            )
-            audioManager.dispatchMediaKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_UP,
-                    KeyEvent.KEYCODE_MEDIA_PAUSE
-                )
-            )
-            lastSelfActionAt = SystemClock.uptimeMillis()
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
         }
     }
 
@@ -330,19 +359,7 @@ object MediaController {
         if (iPausedTheMedia || force) { // very creative, ik. thanks.
             Log.d("MediaController", "Sending play and setting userPlayedTheMedia to false")
             userPlayedTheMedia = false
-            audioManager.dispatchMediaKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_DOWN,
-                    KeyEvent.KEYCODE_MEDIA_PLAY
-                )
-            )
-            audioManager.dispatchMediaKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_UP,
-                    KeyEvent.KEYCODE_MEDIA_PLAY
-                )
-            )
-            lastSelfActionAt = SystemClock.uptimeMillis()
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
         }
         if (!audioManager.isMusicActive) {
             Log.d("MediaController", "Setting iPausedTheMedia to false")

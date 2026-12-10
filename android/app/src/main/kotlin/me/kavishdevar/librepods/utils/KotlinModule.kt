@@ -1,24 +1,46 @@
 package me.kavishdevar.librepods.utils
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.KeyEvent
 import android.widget.ImageView
+import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "LibrePodsHook"
 
 const val HFP_XAPL_FIX_PREF = "hfp_xapl_fix"
+const val ACTION_DISPATCH_MEDIA_KEY = "me.kavishdevar.librepods.DISPATCH_MEDIA_KEY"
+const val EXTRA_MEDIA_KEY_CODE = "keyCode"
+private const val LIBREPODS_PACKAGE = "me.kavishdevar.librepods"
+private val ALLOWED_MEDIA_KEY_CODES = setOf(
+    KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_NEXT,
+    KeyEvent.KEYCODE_MEDIA_PREVIOUS
+)
 private const val XAPL_RESPONSE_PREFIX = "+XAPL=iPhone,"
 private const val XAPL_RESPONSE_NO_FEATURES = "+XAPL=iPhone,0"
 
 @SuppressLint("DiscouragedApi", "PrivateApi")
 class KotlinModule: XposedModule() {
+    private val mediaKeyBridgeRegistered = AtomicBoolean(false)
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         log(Log.INFO, TAG, "module initialized at :: ${param.processName}")
         log(Log.INFO, TAG, "framework: $frameworkName($frameworkVersionCode) API $apiVersion")
@@ -29,7 +51,10 @@ class KotlinModule: XposedModule() {
         log(Log.INFO, TAG, "onPackageLoaded :: ${param.packageName}")
 
         if (param.packageName == "com.google.android.bluetooth" || param.packageName == "com.android.bluetooth") {
-            if (param.isFirstPackage) hookHfpXaplResponse(param)
+            if (param.isFirstPackage) {
+                hookHfpXaplResponse(param)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) hookMediaKeyBridge(param)
+            }
             log(Log.INFO, TAG, "Bluetooth app detected, hooking l2c_fcr_chk_chan_modes")
             try {
                 if (param.isFirstPackage) {
@@ -79,6 +104,59 @@ class KotlinModule: XposedModule() {
 
         if (param.packageName == "com.android.settings") {
             hookSettingsController(param, "com.android.settings.bluetooth.AdvancedBluetoothDetailsHeaderController")
+        }
+    }
+
+    /**
+     * Android 17 audio hardening: MediaSessionService only gives the target player While-In-Use
+     * FGS privileges when the app dispatching KEYCODE_MEDIA_PLAY may start WIU FGS itself. A
+     * background LibrePods can't, so players it resumes start their playback FGS without WIU and
+     * audioserver silently mutes them (opControlAudio).
+     *
+     * The persistent Bluetooth process (UID 1002) does pass that check, as it does for AVRCP, so
+     * LibrePods sends its media keys here. The sender is verified with
+     * BroadcastReceiver.getSentFromPackage() (API 34+), which the system fills in.
+     */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun hookMediaKeyBridge(param: PackageLoadedParam) {
+        try {
+            val adapterAppClass = Class.forName(
+                "com.android.bluetooth.btservice.AdapterApp", false, param.defaultClassLoader
+            )
+            hook(adapterAppClass.getDeclaredMethod("onCreate")).intercept { chain ->
+                val result = chain.proceed()
+                val app = chain.thisObject as? Application ?: return@intercept result
+                if (mediaKeyBridgeRegistered.compareAndSet(false, true)) {
+                    app.registerReceiver(
+                        MediaKeyBridgeReceiver(),
+                        IntentFilter(ACTION_DISPATCH_MEDIA_KEY),
+                        Context.RECEIVER_EXPORTED
+                    )
+                    log(Log.INFO, TAG, "media key bridge registered in ${param.packageName}")
+                }
+                result
+            }
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "media key bridge: failed to hook AdapterApp.onCreate: $e")
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private inner class MediaKeyBridgeReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (sentFromPackage != LIBREPODS_PACKAGE) {
+                log(Log.WARN, TAG, "media key bridge rejected sender $sentFromPackage")
+                return
+            }
+            val keyCode = intent.getIntExtra(EXTRA_MEDIA_KEY_CODE, -1)
+            if (keyCode !in ALLOWED_MEDIA_KEY_CODES) {
+                log(Log.WARN, TAG, "media key bridge rejected keyCode $keyCode")
+                return
+            }
+            val audioManager = context.getSystemService(AudioManager::class.java) ?: return
+            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            resultCode = Activity.RESULT_OK
         }
     }
 

@@ -280,6 +280,7 @@ class LibrePodsService: Service() {
         bleManager.start()
 
         MediaController.initialize(
+            context = applicationContext,
             audioManager = getSystemService(AudioManager::class.java),
             sharedPreferences = getSharedPreferences("settings", MODE_PRIVATE),
             localMac = null, // TODO: smart routing. MAC_ADDRESS message gives host mac?,
