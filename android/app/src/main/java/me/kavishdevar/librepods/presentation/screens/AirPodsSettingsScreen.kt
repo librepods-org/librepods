@@ -274,6 +274,8 @@ fun AirPodsSettingsScreen(
             item(key = "play_update_banner") {
                 if (state.timeUntilFOSSPremiumExpiry > 0L) {
                     val days = maxOf(1, TimeUnit.MILLISECONDS.toDays(state.timeUntilFOSSPremiumExpiry).toInt())
+                    val promoRequestSubject = stringResource(R.string.play_billing_error_subject)
+                    val promoRequestBody = stringResource(R.string.play_billing_error_body)
                     val context = LocalContext.current
                     Box(
                         modifier = Modifier
@@ -283,10 +285,10 @@ fun AirPodsSettingsScreen(
                                 val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
                                     data = "mailto:".toUri()
                                     putExtra(Intent.EXTRA_EMAIL, arrayOf("billing@kavish.xyz"))
-                                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.play_billing_error_subject))
+                                    putExtra(Intent.EXTRA_SUBJECT, promoRequestSubject)
                                     putExtra(
                                         Intent.EXTRA_TEXT,
-                                        context.getString(R.string.play_billing_error_body)
+                                        promoRequestBody
                                     )
                                 }
                                 context.startActivity(emailIntent)

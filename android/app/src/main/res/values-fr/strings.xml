@@ -215,6 +215,7 @@
     <string name="show_island_popup_description">Afficher la fenêtre de style Dynamic Island en haut de l\'écran pour les événements de connexion et de transfert.</string>
     <plurals name="play_foss_premium_banner">
         <item quantity="one">Votre application a été mise à jour vers la version Google Play ; les fonctionnalités avancées seront désactivées dans %1$d jour. Mettez-la à jour depuis votre source d\'origine pour conserver la version FOSS, attendez la fin de cette période pour acheter la mise à niveau directement, ou appuyez ici pour demander un code promotionnel si vous soutenez déjà le projet.</item>
+        <item quantity="many">Votre application a été mise à jour vers la version Google Play ; les fonctionnalités avancées seront désactivées dans %1$d jours. Mettez-la à jour depuis votre source d\'origine pour conserver la version FOSS, attendez la fin de cette période pour acheter la mise à niveau directement, ou appuyez ici pour demander un code promotionnel si vous soutenez déjà le projet.</item>
         <item quantity="other">Votre application a été mise à jour vers la version Google Play ; les fonctionnalités avancées seront désactivées dans %1$d jours. Mettez-la à jour depuis votre source d\'origine pour conserver la version FOSS, attendez la fin de cette période pour acheter la mise à niveau directement, ou appuyez ici pour demander un code promotionnel si vous soutenez déjà le projet.</item>
     </plurals>
 </resources>

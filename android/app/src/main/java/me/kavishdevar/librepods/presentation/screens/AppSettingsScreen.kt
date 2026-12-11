@@ -154,6 +154,8 @@ fun AppSettingsScreen(
         }
         if (state.timeUntilFOSSPremiumExpiry > 0L) {
             val days = maxOf(1, TimeUnit.MILLISECONDS.toDays(state.timeUntilFOSSPremiumExpiry).toInt())
+            val promoRequestSubject = stringResource(R.string.play_billing_error_subject)
+            val promoRequestBody = stringResource(R.string.play_billing_error_body)
             Box(
                 modifier = Modifier
                     .background(Color(0xFF32829B), RoundedCornerShape(28.dp))
@@ -162,10 +164,10 @@ fun AppSettingsScreen(
                         val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
                             data = "mailto:".toUri()
                             putExtra(Intent.EXTRA_EMAIL, arrayOf("billing@kavish.xyz"))
-                            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.play_billing_error_subject))
+                            putExtra(Intent.EXTRA_SUBJECT, promoRequestSubject)
                             putExtra(
                                 Intent.EXTRA_TEXT,
-                                context.getString(R.string.play_billing_error_body)
+                                promoRequestBody
                             )
                         }
                         context.startActivity(emailIntent)

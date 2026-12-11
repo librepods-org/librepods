@@ -80,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -124,6 +125,7 @@ fun CustomIconButton(
 @Composable
 fun TroubleshootingScreen() {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
     val dateFormat = remember(locale) {
         SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "yMMMdHm"), locale)
@@ -182,13 +184,13 @@ fun TroubleshootingScreen() {
                         outputStream.write(logContent.toByteArray())
                     }
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, context.getString(R.string.log_saved_successfully), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, resources.getString(R.string.log_saved_successfully), Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(
                             context,
-                            context.getString(R.string.log_save_error, e.localizedMessage),
+                            resources.getString(R.string.log_save_error, e.localizedMessage),
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -483,7 +485,7 @@ fun TroubleshootingScreen() {
                                                         selectedLogFile = it
                                                         Toast.makeText(
                                                             context,
-                                                            context.getString(R.string.log_saved_filename, it.name),
+                                                            resources.getString(R.string.log_saved_filename, it.name),
                                                             Toast.LENGTH_SHORT
                                                         ).show()
                                                     }
@@ -492,7 +494,7 @@ fun TroubleshootingScreen() {
                                                 withContext(Dispatchers.Main) {
                                                     Toast.makeText(
                                                         context,
-                                                        context.getString(R.string.log_collection_error, e.message),
+                                                        resources.getString(R.string.log_collection_error, e.message),
                                                         Toast.LENGTH_SHORT
                                                     ).show()
                                                     isCollectingLogs = false
@@ -548,7 +550,7 @@ fun TroubleshootingScreen() {
                                                         isCollectingLogs = false
                                                         Toast.makeText(
                                                             context,
-                                                            context.getString(R.string.log_collection_stopped),
+                                                            resources.getString(R.string.log_collection_stopped),
                                                             Toast.LENGTH_SHORT
                                                         ).show()
                                                     }
@@ -593,7 +595,7 @@ fun TroubleshootingScreen() {
                                                 context.startActivity(
                                                     Intent.createChooser(
                                                         shareIntent,
-                                                        context.getString(R.string.log_share_file)
+                                                        resources.getString(R.string.log_share_file)
                                                     )
                                                 )
                                             }
@@ -676,14 +678,14 @@ fun TroubleshootingScreen() {
                                         savedLogs.remove(file)
                                         Toast.makeText(
                                             context,
-                                            context.getString(R.string.log_file_deleted),
+                                            resources.getString(R.string.log_file_deleted),
                                             Toast.LENGTH_SHORT
                                         )
                                             .show()
                                     } else {
                                         Toast.makeText(
                                             context,
-                                            context.getString(R.string.log_delete_file_error),
+                                            resources.getString(R.string.log_delete_file_error),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -728,7 +730,7 @@ fun TroubleshootingScreen() {
                                             savedLogs.clear()
                                             Toast.makeText(
                                                 context,
-                                                context.resources.getQuantityString(
+                                                resources.getQuantityString(
                                                     R.plurals.log_deleted_count, deletedCount, deletedCount
                                                 ),
                                                 Toast.LENGTH_SHORT
@@ -736,7 +738,7 @@ fun TroubleshootingScreen() {
                                         } else {
                                             Toast.makeText(
                                                 context,
-                                                context.getString(R.string.log_delete_files_error),
+                                                resources.getString(R.string.log_delete_files_error),
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                         }
@@ -775,7 +777,7 @@ fun TroubleshootingScreen() {
                             logContent = try {
                                 selectedLogFile?.readText() ?: ""
                             } catch (e: Exception) {
-                                context.getString(R.string.log_loading_error, e.message)
+                                resources.getString(R.string.log_loading_error, e.message)
                             }
                             isLoadingLogContent = false
                             logContentLoaded = true
@@ -874,7 +876,7 @@ fun TroubleshootingScreen() {
                                     context.startActivity(
                                         Intent.createChooser(
                                             shareIntent,
-                                            context.getString(R.string.log_share_file)
+                                            resources.getString(R.string.log_share_file)
                                         )
                                     )
                                 }
