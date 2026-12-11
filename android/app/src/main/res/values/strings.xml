@@ -234,7 +234,7 @@
     <string name="discord">Discord</string>
     <string name="github_issues">GitHub Issues</string>
     <string name="version_code">Version code</string>
-    <string name="flavor" translatable="false">Flavor</string>
+    <string name="flavor">Flavor</string>
     <string name="build_type">Build type</string>
     <string name="no">No</string>
     <string name="yes">Yes</string>

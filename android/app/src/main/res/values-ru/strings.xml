@@ -234,6 +234,7 @@
     <string name="discord">Discord</string>
     <string name="github_issues">Задачи на GitHub</string>
     <string name="version_code">Код версии</string>
+    <string name="flavor">Вариант сборки</string>
     <string name="build_type">Тип сборки</string>
     <string name="no">Нет</string>
     <string name="yes">Да</string>
