@@ -41,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.R
 
 const val TAG = "PlayBillingProvider"
 
@@ -55,7 +56,7 @@ class PlayBillingProvider(
     private val _isPremium = MutableStateFlow(false)
     override val isPremium: StateFlow<Boolean> = _isPremium
 
-    private val _price = MutableStateFlow("unknown")
+    private val _price = MutableStateFlow(context.getString(R.string.price_unknown))
     override val price: StateFlow<String> = _price
 
 

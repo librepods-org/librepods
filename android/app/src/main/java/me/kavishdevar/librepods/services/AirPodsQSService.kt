@@ -215,7 +215,7 @@ class AirPodsQSService : TileService() {
         } else {
             tile.state = Tile.STATE_UNAVAILABLE
             tile.label = "AirPods"
-            tile.subtitle = "Disconnected"
+            tile.subtitle = getString(R.string.takeover_disconnected)
             tile.icon = Icon.createWithResource(this, R.drawable.airpods)
         }
 
@@ -253,13 +253,13 @@ class AirPodsQSService : TileService() {
     }
 
     private fun getModeLabel(mode: Int): String {
-        return when (mode) {
-            NoiseControlMode.OFF.ordinal + 1 -> "Off"
-            NoiseControlMode.TRANSPARENCY.ordinal + 1 -> "Transparency"
-            NoiseControlMode.ADAPTIVE.ordinal + 1 -> "Adaptive"
-            NoiseControlMode.NOISE_CANCELLATION.ordinal + 1 -> "Noise Cancellation"
-            else -> "Unknown"
-        }
+        return getString(when (mode) {
+            NoiseControlMode.OFF.ordinal + 1 -> R.string.off
+            NoiseControlMode.TRANSPARENCY.ordinal + 1 -> R.string.transparency
+            NoiseControlMode.ADAPTIVE.ordinal + 1 -> R.string.adaptive
+            NoiseControlMode.NOISE_CANCELLATION.ordinal + 1 -> R.string.noise_cancellation
+            else -> R.string.unknown
+        })
     }
 
      private fun getModeIcon(mode: Int): Int {

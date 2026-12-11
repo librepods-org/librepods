@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.billing.BillingManager
 import me.kavishdevar.librepods.bluetooth.AACPManager
@@ -729,7 +730,11 @@ class AirPodsViewModel(
 
     fun activateDemoMode() {
         isDemoMode = true
-        _uiState.update {demoState}
+        _uiState.update {
+            demoState.copy(
+                deviceName = appContext.getString(R.string.demo_device_name, demoInstance.model.displayName)
+            )
+        }
     }
 
     fun sendPhoneMediaEQ(eq: FloatArray, phoneByte: Byte, mediaByte: Byte) {
@@ -775,7 +780,7 @@ class AirPodsViewModel(
             service.disconnectAirPods()
             if (appContext.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") != PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(
-                    appContext, "App has disconnected, disconnect from Android Settings.",
+                    appContext, R.string.disconnect_in_android_settings,
                     Toast.LENGTH_LONG
                 ).show()
             }

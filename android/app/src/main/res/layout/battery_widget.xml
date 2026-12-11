@@ -77,8 +77,7 @@
                 android:fontFamily="@font/sf_pro"
                 android:gravity="center"
                 android:textFontWeight="300"
-                android:text="Phone"
-                tools:ignore="HardcodedText" />
+                android:text="@string/widget_phone" />
         </LinearLayout>
 
         <LinearLayout
@@ -139,8 +138,7 @@
                 android:fontFamily="@font/sf_pro"
                 android:gravity="center"
                 android:textFontWeight="300"
-                android:text="Left"
-                tools:ignore="HardcodedText" />
+                android:text="@string/widget_left" />
         </LinearLayout>
 
         <LinearLayout
@@ -200,8 +198,7 @@
                 android:textColor="@color/white"
                 android:fontFamily="@font/sf_pro"
                 android:gravity="center"
-                android:text="Right"
-                tools:ignore="HardcodedText" />
+                android:text="@string/widget_right" />
         </LinearLayout>
 
         <LinearLayout
@@ -261,8 +258,7 @@
                 android:gravity="center"
                 android:fontFamily="@font/sf_pro"
                 android:textFontWeight="300"
-                android:text="Case"
-                tools:ignore="HardcodedText" />
+                android:text="@string/widget_case" />
         </LinearLayout>
     </LinearLayout>
 </RelativeLayout>

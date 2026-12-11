@@ -64,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -152,6 +153,9 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
         if (state.timeUntilFOSSPremiumExpiry > 0L) {
+            val days = maxOf(1, TimeUnit.MILLISECONDS.toDays(state.timeUntilFOSSPremiumExpiry).toInt())
+            val promoRequestSubject = stringResource(R.string.play_billing_error_subject)
+            val promoRequestBody = stringResource(R.string.play_billing_error_body)
             Box(
                 modifier = Modifier
                     .background(Color(0xFF32829B), RoundedCornerShape(28.dp))
@@ -160,19 +164,17 @@ fun AppSettingsScreen(
                         val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
                             data = "mailto:".toUri()
                             putExtra(Intent.EXTRA_EMAIL, arrayOf("billing@kavish.xyz"))
-                            putExtra(Intent.EXTRA_SUBJECT, "LibrePods Play billing error")
+                            putExtra(Intent.EXTRA_SUBJECT, promoRequestSubject)
                             putExtra(
                                 Intent.EXTRA_TEXT,
-                                "Please enter your GitHub username to restore your premium access:\n\nGitHub username: "
+                                promoRequestBody
                             )
                         }
                         context.startActivity(emailIntent)
                     }
             ) {
                 Text(
-                    text = stringResource(
-                        R.string.play_foss_premium_banner, maxOf(1, TimeUnit.MILLISECONDS.toDays(state.timeUntilFOSSPremiumExpiry).toInt())
-                    ),
+                    text = pluralStringResource(R.plurals.play_foss_premium_banner, days, days),
                     modifier = Modifier
                         .padding(16.dp),
                     style = TextStyle(
@@ -501,7 +503,7 @@ fun AppSettingsScreen(
                         Toast.makeText(context, successText, Toast.LENGTH_SHORT).show()
                     }) {
                     Text(
-                        "Save",
+                        stringResource(R.string.save),
                         fontFamily = FontFamily(Font(R.font.sf_pro)),
                         fontWeight = FontWeight.Medium
                     )
@@ -510,7 +512,7 @@ fun AppSettingsScreen(
                 TextButton(
                     onClick = { viewModel.setShowCameraDialog(false) }) {
                     Text(
-                        "Cancel",
+                        stringResource(R.string.cancel),
                         fontFamily = FontFamily(Font(R.font.sf_pro)),
                         fontWeight = FontWeight.Medium
                     )
