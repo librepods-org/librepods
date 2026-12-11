@@ -261,7 +261,9 @@
     <string name="optimized_charging">최적화된 충전 한도</string>
     <string name="optimized_charging_description">AirPods는 일상적인 사용 패턴을 학습하여 최적화된 한도까지만 충전할지, 완전히 충전할지 결정할 수 있습니다. 충전 한도는 사용 패턴에 맞춰 조정되며 장기적으로 배터리 수명을 보호합니다.\n지원되지 않는 AirPods나 이전 펌웨어 버전에서는 이 설정이 적용되지 않을 수 있습니다.</string>
     <string name="enable_app_in_xposed_or_update_device">기기를 업데이트하거나 Xposed에서 LibrePods를 활성화한 후 앱을 다시 열어 계속하세요.</string>
-    <string name="play_foss_premium_banner">앱이 Google Play 버전으로 업데이트되어 %1$d일 후에 고급 기능이 비활성화됩니다. FOSS 버전을 계속 사용하려면 기존 설치 경로에서 업데이트하시고, 이 기간이 끝난 후 업그레이드를 직접 구매하거나, 이미 후원자인 경우 여기를 탭하여 프로모션 코드를 요청하세요.</string>
+    <plurals name="play_foss_premium_banner">
+        <item quantity="other">앱이 Google Play 버전으로 업데이트되어 %1$d일 후에 고급 기능이 비활성화됩니다. FOSS 버전을 계속 사용하려면 기존 설치 경로에서 업데이트하시고, 이 기간이 끝난 후 업그레이드를 직접 구매하거나, 이미 후원자인 경우 여기를 탭하여 프로모션 코드를 요청하세요.</item>
+    </plurals>
     <string name="custom">사용자 지정</string>
     <string name="recommended">권장</string>
     <string name="appearance">화면 스타일</string>

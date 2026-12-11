@@ -159,7 +159,7 @@ fun HeadTrackingScreen(viewModel: AirPodsViewModel, navigateToPurchase: () -> Un
             }
 
             StyledToggle(
-                label = "Head Gestures",
+                label = stringResource(R.string.head_gestures),
                 checked = state.headGesturesEnabled,
                 onCheckedChange = { viewModel.setHeadGesturesEnabled(it) },
                 enabled = state.isPremium || state.headGesturesEnabled,
@@ -195,12 +195,14 @@ fun HeadTrackingScreen(viewModel: AirPodsViewModel, navigateToPurchase: () -> Un
             }
         }
         val gestureTextValue = stringResource(R.string.shake_your_head_or_nod)
+        val gestureYes = stringResource(R.string.head_gesture_yes)
+        val gestureNo = stringResource(R.string.head_gesture_no)
         StyledButton(
             onClick = {
                 gestureText = gestureTextValue
                 coroutineScope.launch {
                     val accepted = ServiceManager.getService()?.testHeadGestures() ?: false
-                    gestureText = if (accepted) "\"Yes\" gesture detected." else "\"No\" gesture detected."
+                    gestureText = if (accepted) gestureYes else gestureNo
                 }
             },
             backdrop = backdrop,
@@ -210,7 +212,7 @@ fun HeadTrackingScreen(viewModel: AirPodsViewModel, navigateToPurchase: () -> Un
             maxScale = 0.05f
         ) {
             Text(
-                "Test Head Gestures",
+                stringResource(R.string.test_head_gestures),
                 style = TextStyle(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
@@ -305,6 +307,9 @@ private fun Plot() {
                 .fillMaxSize()
                 .padding(16.dp)
         ) {
+            val horizontalLabel = stringResource(R.string.head_tracking_horizontal)
+            val verticalLabel = stringResource(R.string.head_tracking_vertical)
+
             Canvas(
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -387,7 +392,7 @@ private fun Plot() {
                         textSize = 12.sp.toPx()
                         textAlign = Paint.Align.LEFT
                     }
-                    drawText("Horizontal", width - 140.dp.toPx(), textOffsetY, paint)
+                    drawText(horizontalLabel, width - 140.dp.toPx(), textOffsetY, paint)
                 }
 
                 drawCircle(verticalColor, 5.dp.toPx(), Offset(width - 70.dp.toPx(), legendY))
@@ -397,7 +402,7 @@ private fun Plot() {
                         textSize = 12.sp.toPx()
                         textAlign = Paint.Align.LEFT
                     }
-                    drawText("Vertical", width - 60.dp.toPx(), textOffsetY, paint)
+                    drawText(verticalLabel, width - 60.dp.toPx(), textOffsetY, paint)
                 }
             }
         }

@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -272,6 +273,7 @@ fun AirPodsSettingsScreen(
             item(key = "top_padding") { Spacer(modifier = Modifier.height(topPadding)) }
             item(key = "play_update_banner") {
                 if (state.timeUntilFOSSPremiumExpiry > 0L) {
+                    val days = maxOf(1, TimeUnit.MILLISECONDS.toDays(state.timeUntilFOSSPremiumExpiry).toInt())
                     val context = LocalContext.current
                     Box(
                         modifier = Modifier
@@ -281,23 +283,16 @@ fun AirPodsSettingsScreen(
                                 val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
                                     data = "mailto:".toUri()
                                     putExtra(Intent.EXTRA_EMAIL, arrayOf("billing@kavish.xyz"))
-                                    putExtra(Intent.EXTRA_SUBJECT, "LibrePods Play billing error")
+                                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.play_billing_error_subject))
                                     putExtra(
                                         Intent.EXTRA_TEXT,
-                                        "Please enter your GitHub username to restore your premium access:\n\nGitHub username: "
+                                        context.getString(R.string.play_billing_error_body)
                                     )
                                 }
                                 context.startActivity(emailIntent)
                             }) {
                         Text(
-                            text = stringResource(
-                                R.string.play_foss_premium_banner,
-                                maxOf(
-                                    1,
-                                    TimeUnit.MILLISECONDS.toDays(state.timeUntilFOSSPremiumExpiry)
-                                        .toInt()
-                                )
-                            ), modifier = Modifier.padding(16.dp), style = TextStyle(
+                            text = pluralStringResource(R.plurals.play_foss_premium_banner, days, days), modifier = Modifier.padding(16.dp), style = TextStyle(
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
