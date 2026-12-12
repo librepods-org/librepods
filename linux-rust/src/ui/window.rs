@@ -85,6 +85,7 @@ pub struct App {
     device_type_state: combo_box::State<DeviceType>,
     selected_device_type: Option<DeviceType>,
     tray_text_mode: bool,
+    tray_hide_when_disconnected: bool,
     stem_control: bool,
     hires_mic_enabled: bool,
     hires_mic_agc: bool,
@@ -123,6 +124,7 @@ pub enum Message {
     CancelAddDevice,
     StateChanged(String, DeviceState),
     TrayTextModeChanged(bool), // yes, I know I should add all settings to a struct, but I'm lazy
+    TrayHideWhenDisconnectedChanged(bool),
     StemControlChanged(bool),
     A2dpResetChanged(bool),
     AudioOffWhenNotWearingChanged(bool),
@@ -169,6 +171,7 @@ impl App {
         let app_settings = AppSettings::load();
         let selected_theme = app_settings.theme;
         let tray_text_mode = app_settings.tray_text_mode;
+        let tray_hide_when_disconnected = app_settings.tray_hide_when_disconnected;
         let stem_control = app_settings.stem_control;
         let hires_mic_enabled = app_settings.hires_mic_enabled;
         let hires_mic_agc = app_settings.hires_mic_agc;
@@ -227,6 +230,7 @@ impl App {
                 selected_device_type: None,
                 device_managers,
                 tray_text_mode,
+                tray_hide_when_disconnected,
                 stem_control,
                 hires_mic_enabled,
                 hires_mic_agc,
@@ -244,6 +248,7 @@ impl App {
         AppSettings::update(|s| {
             s.theme = self.selected_theme;
             s.tray_text_mode = self.tray_text_mode;
+            s.tray_hide_when_disconnected = self.tray_hide_when_disconnected;
             s.stem_control = self.stem_control;
             s.hires_mic_enabled = self.hires_mic_enabled;
             s.hires_mic_agc = self.hires_mic_agc;
@@ -671,6 +676,11 @@ impl App {
                 self.save_settings();
                 Task::none()
             }
+            Message::TrayHideWhenDisconnectedChanged(is_enabled) => {
+                self.tray_hide_when_disconnected = is_enabled;
+                self.save_settings();
+                Task::none()
+            }
             Message::StemControlChanged(is_enabled) => {
                 self.stem_control = is_enabled;
                 self.save_settings();
@@ -988,6 +998,46 @@ impl App {
                                     toggler(self.tray_text_mode)
                                         .on_toggle(move |is_enabled| {
                                             Message::TrayTextModeChanged(is_enabled)
+                                        })
+                                    .spacing(0)
+                                    .size(20)
+                                    ]
+                                        .align_y(Center)
+                                        .spacing(12)
+                                    )
+                                        .padding(Padding{
+                                            top: 5.0,
+                                            bottom: 5.0,
+                                            left: 18.0,
+                                            right: 18.0,
+                                        })
+                                        .style(
+                                            |theme: &Theme| {
+                                                let mut style = container::Style::default();
+                                                style.background = Some(Background::Color(theme.palette().primary.scale_alpha(0.1)));
+                                                let mut border = Border::default();
+                                                border.color = theme.palette().primary.scale_alpha(0.5);
+                                                style.border = border.rounded(16);
+                                                style
+                                            }
+                                        )
+                                    .align_y(Center);
+
+                            let tray_hide_when_disconnected_toggle = container(
+                                row![
+                                    column![
+                                        text("Hide tray icon when disconnected").size(16),
+                                        text("Hide the tray icon while no AirPods are connected. Applies from the next connection change.").size(12).style(
+                                            |theme: &Theme| {
+                                                let mut style = text::Style::default();
+                                                style.color = Some(theme.palette().text.scale_alpha(0.7));
+                                                style
+                                            }
+                                        ).width(Length::Fill)
+                                    ].width(Length::Fill),
+                                    toggler(self.tray_hide_when_disconnected)
+                                        .on_toggle(move |is_enabled| {
+                                            Message::TrayHideWhenDisconnectedChanged(is_enabled)
                                         })
                                     .spacing(0)
                                     .size(20)
@@ -1375,6 +1425,8 @@ impl App {
                                     appearance_settings_col,
                                     Space::new().height(Length::from(20)),
                                     tray_text_mode_toggle,
+                                    Space::new().height(Length::from(20)),
+                                    tray_hide_when_disconnected_toggle,
                                     Space::new().height(Length::from(20)),
                                     controls_settings_col,
                                     Space::new().height(Length::from(20)),

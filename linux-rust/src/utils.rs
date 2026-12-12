@@ -184,6 +184,10 @@ impl std::fmt::Display for MyTheme {
 pub struct AppSettings {
     pub theme: MyTheme,
     pub tray_text_mode: bool,
+    /// Hide the tray icon while no AirPods are connected. Desktops show this
+    /// differently: GNOME's AppIndicator extension hides the icon, KDE moves it
+    /// to the hidden section of the system tray.
+    pub tray_hide_when_disconnected: bool,
     pub stem_control: bool,
     pub hires_mic_enabled: bool,
     pub hires_mic_agc: bool,
@@ -209,6 +213,7 @@ impl Default for AppSettings {
         Self {
             theme: MyTheme::Dark,
             tray_text_mode: false,
+            tray_hide_when_disconnected: false,
             stem_control: false,
             hires_mic_enabled: true,
             hires_mic_agc: true,

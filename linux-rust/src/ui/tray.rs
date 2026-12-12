@@ -6,7 +6,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::bluetooth::aacp::{BatteryStatus, ControlCommandIdentifiers};
 use crate::ui::messages::BluetoothUIMessage;
-use crate::utils::get_app_settings_path;
+use crate::utils::{AppSettings, get_app_settings_path};
 
 #[derive(Debug)]
 pub struct MyTray {
@@ -33,6 +33,9 @@ impl ksni::Tray for MyTray {
     }
     fn title(&self) -> String {
         "AirPods".into()
+    }
+    fn status(&self) -> ksni::Status {
+        tray_status(self.connected, AppSettings::load().tray_hide_when_disconnected)
     }
     // Clicking the tray icon opens the window, same as the "Open Window" menu item.
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -309,5 +312,26 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
         width: width as i32,
         height: height as i32,
         data,
+    }
+}
+
+fn tray_status(connected: bool, hide_when_disconnected: bool) -> ksni::Status {
+    if hide_when_disconnected && !connected {
+        ksni::Status::Passive
+    } else {
+        ksni::Status::Active
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_hides_only_when_enabled_and_disconnected() {
+        assert!(matches!(tray_status(true, false), ksni::Status::Active));
+        assert!(matches!(tray_status(false, false), ksni::Status::Active));
+        assert!(matches!(tray_status(true, true), ksni::Status::Active));
+        assert!(matches!(tray_status(false, true), ksni::Status::Passive));
     }
 }
