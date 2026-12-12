@@ -6,7 +6,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::bluetooth::aacp::{BatteryStatus, ControlCommandIdentifiers};
 use crate::ui::messages::BluetoothUIMessage;
-use crate::utils::get_app_settings_path;
+use crate::utils::{AppSettings, get_app_settings_path};
 
 #[derive(Debug)]
 pub struct MyTray {
@@ -24,6 +24,7 @@ pub struct MyTray {
     pub allow_off_option: Option<u8>,
     pub command_tx: Option<UnboundedSender<(ControlCommandIdentifiers, Vec<u8>)>>,
     pub ui_tx: Option<UnboundedSender<BluetoothUIMessage>>,
+    pub shutdown_tx: Option<UnboundedSender<()>>,
 }
 
 impl ksni::Tray for MyTray {
@@ -32,6 +33,15 @@ impl ksni::Tray for MyTray {
     }
     fn title(&self) -> String {
         "AirPods".into()
+    }
+    fn status(&self) -> ksni::Status {
+        tray_status(self.connected, AppSettings::load().tray_hide_when_disconnected)
+    }
+    // Clicking the tray icon opens the window, same as the "Open Window" menu item.
+    fn activate(&mut self, _x: i32, _y: i32) {
+        if let Some(tx) = &self.ui_tx {
+            let _ = tx.send(BluetoothUIMessage::OpenWindow);
+        }
     }
     fn icon_pixmap(&self) -> Vec<Icon> {
         let text = {
@@ -185,7 +195,12 @@ impl ksni::Tray for MyTray {
             StandardItem {
                 label: "Exit".into(),
                 icon_name: "application-exit".into(),
-                activate: Box::new(|_| std::process::exit(0)),
+                activate: Box::new(|this: &mut Self| match &this.shutdown_tx {
+                    Some(tx) => {
+                        let _ = tx.send(());
+                    }
+                    None => std::process::exit(0),
+                }),
                 ..Default::default()
             }
             .into(),
@@ -229,7 +244,7 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
                 let dy = y as f32 - center_y;
                 let dist = (dx * dx + dy * dy).sqrt();
                 if dist > inner_radius && dist <= outer_radius {
-                    img.put_pixel(x, y, Rgba([128u8, 128u8, 128u8, 255u8]));
+                    img.put_pixel(x, y, Rgba([85u8, 85u8, 85u8, 255u8]));
                 }
             }
         }
@@ -245,7 +260,7 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
                     let angle_from_top =
                         (angle + std::f32::consts::PI / 2.0).rem_euclid(2.0 * std::f32::consts::PI);
                     if angle_from_top <= percentage * 2.0 * std::f32::consts::PI {
-                        img.put_pixel(x, y, Rgba([0u8, 255u8, 0u8, 255u8]));
+                        img.put_pixel(x, y, Rgba([222u8, 222u8, 222u8, 255u8]));
                     }
                 }
             }
@@ -253,7 +268,7 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
         if charging {
             let emoji = "⚡";
             let scale = PxScale::from(48.0);
-            let color = Rgba([0u8, 255u8, 0u8, 255u8]);
+            let color = Rgba([222u8, 222u8, 222u8, 255u8]);
             let scaled_font = font.as_scaled(scale);
             let mut emoji_width = 0.0;
             for c in emoji.chars() {
@@ -268,7 +283,7 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
         // battery text
         let scale = PxScale::from(48.0);
         let color = if charging {
-            Rgba([0u8, 255u8, 0u8, 255u8])
+            Rgba([222u8, 222u8, 222u8, 255u8])
         } else {
             Rgba([255u8, 255u8, 255u8, 255u8])
         };
@@ -297,5 +312,26 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
         width: width as i32,
         height: height as i32,
         data,
+    }
+}
+
+fn tray_status(connected: bool, hide_when_disconnected: bool) -> ksni::Status {
+    if hide_when_disconnected && !connected {
+        ksni::Status::Passive
+    } else {
+        ksni::Status::Active
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_hides_only_when_enabled_and_disconnected() {
+        assert!(matches!(tray_status(true, false), ksni::Status::Active));
+        assert!(matches!(tray_status(false, false), ksni::Status::Active));
+        assert!(matches!(tray_status(true, true), ksni::Status::Active));
+        assert!(matches!(tray_status(false, true), ksni::Status::Passive));
     }
 }
