@@ -420,8 +420,11 @@ public slots:
     }
     void onSystemWakingUp()
     {
-        LOG_INFO("System is waking up, starting ble scan");
-        m_bleManager->startScan();
+        if (!socket || !socket->isOpen())
+        {
+            LOG_INFO("System is waking up, starting ble scan");
+            m_bleManager->startScan();
+        }
 
         // Check if AirPods are already connected and activate A2DP profile
         if (areAirpodsConnected() && m_deviceInfo && !m_deviceInfo->bluetoothAddress().isEmpty())
@@ -486,6 +489,7 @@ private slots:
     void bluezDeviceConnected(const QString &address, const QString &name)
     {
         QBluetoothDeviceInfo device(QBluetoothAddress(address), name, 0);
+        m_connectRetryCount = 0; // fresh connection event: start a new retry budget
         connectToDevice(device);
 
         // After system reboot, AirPods might be connected but A2DP profile not active
@@ -622,6 +626,14 @@ private slots:
         // Connection handler
         auto handleConnection = [this, localSocket]()
         {
+            m_connectRetryCount = 0;
+            // Continuous BLE scanning while streaming A2DP causes stutter/dropouts
+            // on combo Wi-Fi/BT chips (e.g. Intel AX2xx); we don't need it once connected.
+            if (m_bleManager->isScanning())
+            {
+                LOG_INFO("AACP connected, stopping BLE scan");
+                m_bleManager->stopScan();
+            }
             connect(localSocket, &QBluetoothSocket::readyRead, this, [this, localSocket]()
                     {
             QByteArray data = localSocket->readAll();
@@ -635,18 +647,25 @@ private slots:
         {
             LOG_ERROR("Socket error: " << error << ", " << localSocket->errorString());
 
-            static int retryCount = 0;
-            if (retryCount < m_retryAttempts)
+            // Ignore errors from a socket that has already been replaced
+            if (socket != localSocket)
+                return;
+
+            if (m_connectRetryCount < m_retryAttempts)
             {
-                retryCount++;
-                LOG_INFO("Retrying connection (attempt " << retryCount << ")");
-                QTimer::singleShot(1500, this, [this, device]()
+                m_connectRetryCount++;
+                // Back off: right after a link re-establishes, the AACP service
+                // often isn't ready for several seconds.
+                int delayMs = 1500 * m_connectRetryCount;
+                LOG_INFO("Retrying connection (attempt " << m_connectRetryCount << " of " << m_retryAttempts
+                         << ") in " << delayMs << " ms");
+                QTimer::singleShot(delayMs, this, [this, device]()
                                    { connectToDevice(device); });
             }
             else
             {
-                LOG_ERROR("Failed to connect after 3 attempts");
-                retryCount = 0;
+                LOG_ERROR("Failed to connect after " << m_retryAttempts << " retries");
+                m_connectRetryCount = 0;
             }
         };
 
@@ -981,6 +1000,7 @@ private:
     QSettings *m_settings;
     AutoStartManager *m_autoStartManager;
     int m_retryAttempts = 3;
+    int m_connectRetryCount = 0;
     bool m_hideOnStart = false;
     DeviceInfo *m_deviceInfo;
     BleManager *m_bleManager;
