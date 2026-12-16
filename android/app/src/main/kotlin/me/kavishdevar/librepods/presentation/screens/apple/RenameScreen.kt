@@ -21,9 +21,12 @@ package me.kavishdevar.librepods.presentation.screens.apple
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,6 +38,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.presentation.components.primitives.MaterialButtonStyle
+import me.kavishdevar.librepods.presentation.components.primitives.StyledButton
 import me.kavishdevar.librepods.presentation.components.primitives.StyledInputField
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
@@ -67,15 +72,53 @@ fun RenameScreen(
             Spacer(modifier = Modifier.height(topPadding))
 
             val textFieldState = rememberTextFieldState(initialText = metadata.name)
-
-            LaunchedEffect(textFieldState.text) {
-                viewModel.renameDevice(textFieldState.text.toString())
-            }
+            val trimmedName = textFieldState.text.toString().trim()
+            val canSave = trimmedName.isNotEmpty() &&
+                trimmedName != metadata.name.trim() &&
+                trimmedName.toByteArray(Charsets.UTF_8).size <= 127
 
             StyledInputField(
                 textFieldState,
                 focusRequester
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = stringResource(R.string.rename_repair_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            StyledButton(
+                onClick = {
+                    keyboardController?.hide()
+                    viewModel.renameDevice(trimmedName)
+                    navigateBack?.invoke()
+                },
+                enabled = canSave,
+                maxScale = 0.05f,
+                surfaceColor = if (canSave) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                materialButtonStyle = MaterialButtonStyle.Filled,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.save),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (canSave) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(bottomPadding))
 

@@ -463,4 +463,6 @@
     <string name="show_close_button">Show close button</string>
     <string name="angular_velocity">Angular velocity</string>
     <string name="test_head_gestures">Test Head Gestures</string>
+    <string name="save">Save</string>
+    <string name="rename_repair_note">On Android, you may need to forget and re-pair your AirPods in Bluetooth settings for the system to show the new name.</string>
 </resources>
