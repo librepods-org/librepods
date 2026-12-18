@@ -170,6 +170,25 @@ impl ksni::Tray for MyTray {
                 );
             }
         }
+        if self.connected {
+            items.push(
+                StandardItem {
+                    label: "Disconnect AirPods".into(),
+                    icon_name: "bluetooth-disabled".into(),
+                    activate: Box::new(|_: &mut Self| {
+                        tokio::spawn(async move {
+                            if let Some(addr) = crate::bluetooth::discovery::connected_airpods_address().await
+                                && let Err(e) = crate::bluetooth::discovery::disconnect_device(addr).await
+                            {
+                                log::warn!("Disconnect from tray failed: {}", e);
+                            }
+                        });
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
         items.extend(vec![
             StandardItem {
                 label: "Open Window".into(),

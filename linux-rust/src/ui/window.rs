@@ -106,6 +106,8 @@ pub struct App {
     /// Devices a "Connect" request is in progress for, and the last error per device.
     connecting: std::collections::HashSet<String>,
     connect_errors: HashMap<String, String>,
+    /// Devices a "Disconnect" request is in progress for.
+    disconnecting: std::collections::HashSet<String>,
     /// Saved devices (devices.json), cached instead of re-read on every redraw.
     devices: HashMap<String, DeviceData>,
     /// Rename being typed: sent once typing pauses or Enter is pressed.
@@ -160,6 +162,9 @@ pub enum Message {
     /// Connect a paired device, e.g. AirPods that are currently with an iPhone.
     ConnectDevice(String),
     ConnectFinished(String, Result<(), String>),
+    /// Disconnect the AirPods, e.g. to hand them back to an iPhone.
+    DisconnectDevice(String),
+    DisconnectFinished(String, Result<(), String>),
     /// AirPods state read off the UI thread when a device connects.
     AirPodsSnapshot(String, Option<AirPodsState>),
     /// Background work finished; nothing to update.
@@ -316,6 +321,7 @@ impl App {
                 saved_cases: crate::utils::load_last_cases(),
                 connecting: Default::default(),
                 connect_errors: HashMap::new(),
+                disconnecting: Default::default(),
                 devices: crate::utils::load_devices(),
                 pending_rename: None,
                 rename_generation: 0,
@@ -449,6 +455,7 @@ impl App {
                         self.bluetooth_state
                             .connected_devices
                             .retain(|device| device != &mac);
+                        self.disconnecting.remove(&mac);
 
                         self.device_states.remove(&mac);
 
@@ -746,6 +753,24 @@ impl App {
                 }
                 Task::none()
             }
+            Message::DisconnectDevice(mac) => {
+                let Ok(addr) = mac.parse::<Address>() else {
+                    return Task::none();
+                };
+                self.connect_errors.remove(&mac);
+                self.disconnecting.insert(mac.clone());
+                Task::perform(
+                    async move { crate::bluetooth::discovery::disconnect_device(addr).await },
+                    move |result| Message::DisconnectFinished(mac.clone(), result),
+                )
+            }
+            Message::DisconnectFinished(mac, result) => {
+                self.disconnecting.remove(&mac);
+                if let Err(e) = result {
+                    self.connect_errors.insert(mac, e);
+                }
+                Task::none()
+            }
             Message::ConnectFinished(mac, result) => {
                 self.connecting.remove(&mac);
                 if let Err(e) = result {
@@ -883,7 +908,7 @@ impl App {
                 snap: true,
             }),
             column![
-                components::page_header(title, None),
+                components::page_header(title, self.header_action()),
                 scrollable(body).height(Length::Fill),
             ]
             .width(Length::Fill),
@@ -930,6 +955,33 @@ impl App {
             self.saved_cases.insert(mac.to_string(), reading);
             crate::utils::save_last_cases(&self.saved_cases);
         }
+    }
+
+    /// "Disconnect" in the device page header while that device is connected.
+    fn header_action(&self) -> Option<Element<'_, Message>> {
+        let Tab::Device(mac) = &self.selected_tab else { return None };
+        if !self.bluetooth_state.connected_devices.contains(mac) {
+            return None;
+        }
+        let busy = self.disconnecting.contains(mac);
+        Some(
+            button(text(if busy { "Disconnecting…" } else { "Disconnect" }).size(13))
+                .padding([6, 14])
+                .style(|theme: &Theme, status| {
+                    let p = theme.extended_palette();
+                    button::Style {
+                        background: Some(Background::Color(match status {
+                            button::Status::Hovered => p.background.strong.color,
+                            _ => p.background.weak.color,
+                        })),
+                        text_color: p.background.base.text,
+                        border: Border::default().rounded(10),
+                        ..Default::default()
+                    }
+                })
+                .on_press_maybe((!busy).then(|| Message::DisconnectDevice(mac.clone())))
+                .into(),
+        )
     }
 
     fn is_compact(&self) -> bool {

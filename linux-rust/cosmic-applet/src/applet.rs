@@ -37,6 +37,8 @@ pub enum Message {
     /// Connect saved AirPods (a specific pair, or the default one), e.g. after
     /// using them with an iPhone.
     Connect(Option<String>),
+    /// Disconnect the AirPods, e.g. to hand them back to an iPhone.
+    Disconnect,
     Quit,
     OpenWindow,
 }
@@ -87,6 +89,12 @@ impl cosmic::Application for Applet {
             }
             Message::SetConversationDetect(enabled) => {
                 ipc::send(&format!("conversation_detect {}", u8::from(enabled)));
+            }
+            Message::Disconnect => {
+                ipc::send("disconnect");
+                if let Some(id) = self.popup.take() {
+                    return cosmic::task::message(cosmic::Action::Surface(destroy_popup(id)));
+                }
             }
             Message::Quit => {
                 ipc::send("quit");
@@ -298,6 +306,7 @@ impl Applet {
 
         content
             .push(padded_control(divider::horizontal::default()))
+            .push(menu_button(text::body("Disconnect")).on_press(Message::Disconnect))
             .push(menu_button(text::body("Open LibrePods")).on_press(Message::OpenWindow))
             .push(menu_button(text::body("Quit LibrePods")).on_press(Message::Quit))
             .into()

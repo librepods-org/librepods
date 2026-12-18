@@ -59,6 +59,8 @@ struct Args {
     watch: bool,
     #[arg(long, help = "Tell the running LibrePods to connect your AirPods (e.g. after using them with an iPhone) and exit")]
     connect: bool,
+    #[arg(long, help = "Tell the running LibrePods to disconnect your AirPods and exit")]
+    disconnect: bool,
     #[arg(long, help = "Quit the running LibrePods")]
     quit: bool,
 }
@@ -82,6 +84,8 @@ fn run_client_command(args: &Args) -> Option<std::process::ExitCode> {
         }
     } else if args.connect {
         "connect".to_string()
+    } else if args.disconnect {
+        "disconnect".to_string()
     } else if args.quit {
         "quit".to_string()
     } else if args.status || args.watch {

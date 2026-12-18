@@ -296,3 +296,42 @@ mod tests {
         assert!(airpods_in(&HashMap::new()).is_empty());
     }
 }
+
+/// Disconnects a device (e.g. to hand the AirPods back to an iPhone).
+/// Returns a short, user-facing error.
+pub(crate) async fn disconnect_device(addr: bluer::Address) -> Result<(), String> {
+    let session = bluer::Session::new()
+        .await
+        .map_err(|e| format!("Can't reach Bluetooth: {e}"))?;
+    let adapter = session
+        .default_adapter()
+        .await
+        .map_err(|_| "No Bluetooth adapter found".to_string())?;
+    let device = adapter
+        .device(addr)
+        .map_err(|e| format!("Unknown device: {e}"))?;
+    if !device.is_connected().await.unwrap_or(false) {
+        return Ok(());
+    }
+    log::info!("Disconnecting {addr}...");
+    match tokio::time::timeout(std::time::Duration::from_secs(10), device.disconnect()).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("Couldn't disconnect: {e}")),
+        Err(_) => Err("Disconnecting timed out".to_string()),
+    }
+}
+
+/// The saved AirPods that are currently connected, if any.
+pub(crate) async fn connected_airpods_address() -> Option<bluer::Address> {
+    let session = bluer::Session::new().await.ok()?;
+    let adapter = session.default_adapter().await.ok()?;
+    for (mac, _) in saved_airpods() {
+        let Ok(addr) = mac.parse::<bluer::Address>() else { continue };
+        if let Ok(device) = adapter.device(addr)
+            && device.is_connected().await.unwrap_or(false)
+        {
+            return Some(addr);
+        }
+    }
+    None
+}

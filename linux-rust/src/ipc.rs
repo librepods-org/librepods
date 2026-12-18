@@ -12,6 +12,7 @@
 //! | `conversation_detect <0\|1>`  | toggle conversation awareness                   |
 //! | `cycle_listening_mode`        | ANC → transparency → adaptive (→ off) → ANC     |
 //! | `connect [mac]`               | connect saved AirPods (e.g. back from an iPhone) |
+//! | `disconnect [mac]`            | disconnect the AirPods (default: the connected pair) |
 //! | `quit`                        | quit LibrePods                                  |
 
 use crate::bluetooth::aacp::{BatteryStatus, ControlCommandIdentifiers};
@@ -271,6 +272,22 @@ pub async fn serve(
                         log::info!("Quit requested via IPC.");
                         std::process::exit(0);
                     }
+                    Command::Disconnect(addr) => {
+                        tokio::spawn(async move {
+                            let addr = match addr {
+                                Some(a) => Some(a),
+                                None => crate::bluetooth::discovery::connected_airpods_address().await,
+                            };
+                            match addr {
+                                Some(addr) => {
+                                    if let Err(e) = crate::bluetooth::discovery::disconnect_device(addr).await {
+                                        warn!("Disconnect requested via IPC failed: {}", e);
+                                    }
+                                }
+                                None => debug!("Disconnect requested, but no saved AirPods are connected"),
+                            }
+                        });
+                    }
                     Command::Connect(addr) => {
                         match addr.or_else(crate::bluetooth::discovery::saved_airpods_address) {
                             Some(addr) => {
@@ -338,6 +355,8 @@ pub(crate) enum Command {
     Quit,
     /// Connect the given AirPods, or the first saved ones.
     Connect(Option<bluer::Address>),
+    /// Disconnect the given AirPods, or whichever saved pair is connected.
+    Disconnect(Option<bluer::Address>),
     CycleListeningMode,
     /// 1 = off, 2 = noise cancellation, 3 = transparency, 4 = adaptive.
     ListeningMode(u8),
@@ -356,6 +375,10 @@ pub(crate) fn parse_command(line: &str) -> Option<Command> {
         "connect" => match arg {
             None => Command::Connect(None),
             Some(mac) => Command::Connect(Some(mac.parse().ok()?)),
+        },
+        "disconnect" => match arg {
+            None => Command::Disconnect(None),
+            Some(mac) => Command::Disconnect(Some(mac.parse().ok()?)),
         },
         "cycle_listening_mode" => Command::CycleListeningMode,
         "listening_mode" => Command::ListeningMode(number().filter(|v| (1..=4).contains(v))?),
@@ -387,6 +410,11 @@ mod tests {
         assert_eq!(parse_command("subscribe applet"), Some(Command::Subscribe { applet: true }));
         assert_eq!(parse_command("quit"), Some(Command::Quit));
         assert_eq!(parse_command("connect"), Some(Command::Connect(None)));
+        assert_eq!(parse_command("disconnect"), Some(Command::Disconnect(None)));
+        assert_eq!(
+            parse_command("disconnect 70:AE:D5:D4:8B:37"),
+            Some(Command::Disconnect(Some("70:AE:D5:D4:8B:37".parse().unwrap())))
+        );
         assert_eq!(
             parse_command("connect 70:AE:D5:D4:8B:37"),
             Some(Command::Connect(Some("70:AE:D5:D4:8B:37".parse().unwrap())))
@@ -404,6 +432,7 @@ mod tests {
         assert_eq!(parse_command("listening_mode 9"), None);
         assert_eq!(parse_command("listening_mode"), None);
         assert_eq!(parse_command("connect not-a-mac"), None);
+        assert_eq!(parse_command("disconnect not-a-mac"), None);
     }
 
     #[test]
