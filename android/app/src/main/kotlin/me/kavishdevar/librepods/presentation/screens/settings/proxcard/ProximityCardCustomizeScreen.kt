@@ -185,6 +185,19 @@ fun ProximityCardCustomizeScreen(
                 )
 
                 StyledToggle(
+                    label = stringResource(R.string.material_3_style),
+                    description = stringResource(R.string.material_3_style_description),
+                    checked = proximityCardSettings.useMaterialStyle,
+                    onCheckedChange = {
+                        updateProximityCardSettings(
+                            proximityCardSettings.copy(
+                                useMaterialStyle = it
+                            )
+                        )
+                    }
+                )
+
+                StyledToggle(
                     label = stringResource(R.string.use_video_loop),
                     checked = proximityCardSettings.useVideo,
                     onCheckedChange = {
