@@ -1,5 +1,9 @@
 package me.kavishdevar.librepods.presentation.screens.settings.appearance
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -11,8 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.data.app.DesignSystem
 import me.kavishdevar.librepods.data.app.FontFamilyOption
@@ -23,7 +29,10 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
+import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
+import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
+import me.kavishdevar.librepods.presentation.widgets.NoiseControlWidget
 
 @Composable
 fun AppAppearanceSettingsRoute(
@@ -34,6 +43,7 @@ fun AppAppearanceSettingsRoute(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val settings = uiState.settings
+    val context = LocalContext.current
 
     AppAppearanceSettingsScreen(
         navigateBack = navigateBack,
@@ -62,6 +72,27 @@ fun AppAppearanceSettingsRoute(
             viewModel.updateSettings {
                 it.copy(fontSettings = fontSettings)
             }
+        },
+        widgetMaterialStyle = settings.widgetMaterialStyle,
+        onWidgetMaterialStyleChanged = { enabled ->
+            context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit {
+                putBoolean("widget_material_style", enabled)
+            }
+            viewModel.updateSettings {
+                it.copy(widgetMaterialStyle = enabled)
+            }
+            val manager = AppWidgetManager.getInstance(context)
+            listOf(BatteryWidget::class.java, NoiseControlWidget::class.java).forEach { cls ->
+                val ids = manager.getAppWidgetIds(ComponentName(context, cls))
+                if (ids.isNotEmpty()) {
+                    context.sendBroadcast(
+                        Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
+                            component = ComponentName(context, cls)
+                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                        }
+                    )
+                }
+            }
         }
     )
 }
@@ -79,6 +110,8 @@ fun AppAppearanceSettingsScreen(
     onIconStyleChanged: (IconStyle) -> Unit,
     fontSettings: FontSettings,
     onFontSettingsChanged: (FontSettings) -> Unit,
+    widgetMaterialStyle: Boolean = false,
+    onWidgetMaterialStyleChanged: (Boolean) -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
 
@@ -183,6 +216,15 @@ fun AppAppearanceSettingsScreen(
                 contentText = stringResource(R.string.blur_and_glass_effects),
                 onClick = navigateToHazeSettingsScreen
             )
+
+            StyledList(title = stringResource(R.string.widgets)) {
+                styledToggle(
+                    label = stringResource(R.string.material_3_widgets),
+                    description = stringResource(R.string.material_3_widgets_description),
+                    checked = widgetMaterialStyle,
+                    onCheckedChange = onWidgetMaterialStyleChanged
+                )
+            }
 
             Spacer(modifier = Modifier.height(bottomPadding))
         }
