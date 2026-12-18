@@ -49,6 +49,7 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -335,6 +336,11 @@ fun StyledSlider(
                                     Spacer(Modifier.width(12.dp))
                                 }
 
+                                val haptics = LocalHapticFeedback.current
+                                var lastValue by remember { mutableFloatStateOf(value) }
+                                LaunchedEffect(value) {
+                                    lastValue = value
+                                }
                                 Slider(
                                     modifier = Modifier.weight(1f),
                                     value = value,
@@ -349,6 +355,16 @@ fun StyledSlider(
                                             } else {
                                                 newValue
                                             }
+                                        snapPoints.forEach { snap ->
+                                            if ((lastValue < snap && snapped >= snap) ||
+                                                (snap in snapped..<lastValue)
+                                            ) {
+                                                haptics.performHapticFeedback(
+                                                    HapticFeedbackType.SegmentTick
+                                                )
+                                            }
+                                        }
+                                        lastValue = snapped
 
                                         onValueChange(snapped)
                                     },

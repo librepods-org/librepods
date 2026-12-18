@@ -89,10 +89,15 @@ fun StyledIconButton(
 
     when (design.system) {
         DesignSystem.Material -> {
+            val haptics = LocalHapticFeedback.current
+            val onClickWithHaptics = {
+                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onClick()
+            }
             when (materialButtonStyle) {
                 MaterialButtonStyle.Tonal -> {
                     FilledTonalIconButton(
-                        onClick = onClick,
+                        onClick = onClickWithHaptics,
                         enabled = enabled,
                         modifier = Modifier.size(52.dp)
                     ) {
@@ -101,7 +106,7 @@ fun StyledIconButton(
                 }
                 MaterialButtonStyle.Filled -> {
                     FilledIconButton(
-                        onClick = onClick,
+                        onClick = onClickWithHaptics,
                         enabled = enabled,
                         modifier = Modifier.size(52.dp)
                     ) {
@@ -110,7 +115,7 @@ fun StyledIconButton(
                 }
                 MaterialButtonStyle.Outlined -> {
                     OutlinedIconButton(
-                        onClick = onClick,
+                        onClick = onClickWithHaptics,
                         enabled = enabled,
                         modifier = Modifier.size(52.dp)
                     ) {
@@ -119,7 +124,7 @@ fun StyledIconButton(
                 }
                 MaterialButtonStyle.Normal -> {
                     IconButton(
-                        onClick = onClick,
+                        onClick = onClickWithHaptics,
                         enabled = enabled,
                         modifier = Modifier.size(52.dp)
                     ) {

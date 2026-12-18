@@ -48,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -104,9 +106,13 @@ fun StyledConfirmationDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                        val haptics = LocalHapticFeedback.current
                         Row(modifier = Modifier.align(Alignment.End)) {
                             TextButton(
-                                onClick = onDismiss
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onDismiss()
+                                }
                             ) {
                                 Text(
                                     text = dismissText,
@@ -115,7 +121,10 @@ fun StyledConfirmationDialog(
                                 )
                             }
                             TextButton(
-                                onClick = onConfirm
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onConfirm()
+                                }
                             ) {
                                 Text(
                                     text = confirmText,

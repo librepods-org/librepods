@@ -924,7 +924,12 @@ private fun StyledListItemContent(
                         selectedShape = RoundedCornerShape(24.dp),
                         hoveredShape = RoundedCornerShape(24.dp),
                     ),
-                    onClick = onClick ?: {},
+                    onClick = {
+                        onClick?.let {
+                            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            it()
+                        }
+                    },
                     leadingContent = leadingContent,
                     trailingContent = {
                         if (trailingContent == null) {

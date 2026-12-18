@@ -73,7 +73,9 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -155,10 +157,14 @@ fun StyledScaffold(
                         TopAppBar(
                             navigationIcon = {
                                 if (navigateBack != null) {
+                                    val haptics = LocalHapticFeedback.current
                                     Row {
                                         Spacer(modifier = Modifier.width(12.dp))
                                         FilledTonalIconButton(
-                                            onClick = navigateBack,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                                navigateBack()
+                                            },
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
                                                 .size(
