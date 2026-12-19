@@ -273,9 +273,30 @@ async fn async_main(
         let Ok(addr) = addr_str.parse::<Address>() else {
             return true;
         };
+        let is_airpods = uuids.iter().any(|u| u.to_lowercase() == target_uuid);
         if is_connected==0 {
             if let Err(e) = ui_tx.send(BluetoothUIMessage::DeviceDisconnected(addr_str.clone())) {
                 warn!("Failed to send DeviceConnected UI message: {:?}", e);
+            }
+            // Nothing else tells the tray, which would keep showing the last battery
+            // and listening mode as if the AirPods were still connected.
+            if is_airpods && let Some(handle) = tray_handle.clone() {
+                tokio::spawn(async move {
+                    handle
+                        .update(|tray: &mut MyTray| {
+                            tray.connected = false;
+                            tray.battery_headphone = None;
+                            tray.battery_headphone_status = None;
+                            tray.battery_l = None;
+                            tray.battery_l_status = None;
+                            tray.battery_r = None;
+                            tray.battery_r_status = None;
+                            tray.battery_c = None;
+                            tray.battery_c_status = None;
+                            tray.listening_mode = None;
+                        })
+                        .await;
+                });
             }
             return true
         }
@@ -302,7 +323,7 @@ async fn async_main(
             return true;
         }
 
-        if !uuids.iter().any(|u| u.to_lowercase() == target_uuid) {
+        if !is_airpods {
             return true;
         }
         let name = proxy
