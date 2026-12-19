@@ -19,6 +19,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
 
+/// How long to wait for the AirPods' audio card to show up in PipeWire after
+/// they connect: 12 × 500 ms.
+const CARD_WAIT_ATTEMPTS: u32 = 12;
+const CARD_WAIT_STEP: Duration = Duration::from_millis(500);
+
 #[derive(Clone, Debug)]
 struct OwnedCardProfileInfo {
     name: Option<String>,
@@ -318,7 +323,18 @@ impl MediaController {
 
         if current_device_index.is_none() {
             warn!("Device index not found, trying to get it.");
-            current_device_index = self.get_audio_device_index(&mac).await;
+            // Right after the AirPods connect, ear detection gets here before
+            // PipeWire has created their card, so give it a few seconds to appear.
+            for attempt in 0..CARD_WAIT_ATTEMPTS {
+                current_device_index = self.get_audio_device_index(&mac).await;
+                if current_device_index.is_some() {
+                    break;
+                }
+                if attempt == 0 {
+                    info!("Waiting for the AirPods' audio card to appear");
+                }
+                tokio::time::sleep(CARD_WAIT_STEP).await;
+            }
             if let Some(idx) = current_device_index {
                 self.state.lock().await.device_index = Some(idx);
             } else {
@@ -628,7 +644,7 @@ impl MediaController {
                     return Some(card.index);
                 }
             }
-            error!("No matching Bluetooth card found for MAC address: {}", mac_clone);
+            debug!("No matching Bluetooth card found for MAC address: {}", mac_clone);
             None
         })
             .await
