@@ -22,6 +22,8 @@ const HEADER_BYTES: [u8; 4] = [0x04, 0x00, 0x04, 0x00];
 
 pub mod opcodes {
     pub const SET_FEATURE_FLAGS: u8 = 0x4D;
+    /// The AirPods' acknowledgement of SET_FEATURE_FLAGS.
+    pub const FEATURES_ACK: u8 = 0x2B;
     pub const REQUEST_NOTIFICATIONS: u8 = 0x0F;
     pub const BATTERY_INFO: u8 = 0x04;
     pub const CONTROL_COMMAND: u8 = 0x09;
@@ -357,10 +359,21 @@ impl AACPManagerState {
     }
 }
 
+/// The handshake's acknowledgement starts with these bytes instead of the usual header.
+const HANDSHAKE_ACK_PREFIX: [u8; 4] = [0x01, 0x00, 0x04, 0x00];
+
+/// Which of the opening requests the AirPods have acknowledged on this link.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HandshakeAcks {
+    pub handshake: bool,
+    pub features: bool,
+}
+
 #[derive(Clone)]
 pub struct AACPManager {
     pub state: Arc<Mutex<AACPManagerState>>,
     tasks: Arc<Mutex<JoinSet<()>>>,
+    acks: Arc<tokio::sync::watch::Sender<HandshakeAcks>>,
 }
 
 impl AACPManager {
@@ -368,7 +381,18 @@ impl AACPManager {
         AACPManager {
             state: Arc::new(Mutex::new(AACPManagerState::new())),
             tasks: Arc::new(Mutex::new(JoinSet::new())),
+            acks: Arc::new(tokio::sync::watch::Sender::new(HandshakeAcks::default())),
         }
+    }
+
+    /// Waits until `acked` holds for the acknowledgements received so far, up to
+    /// `timeout`. Returns whether it did.
+    pub async fn wait_for_ack(&self, acked: fn(&HandshakeAcks) -> bool, timeout: Duration) -> bool {
+        let mut rx = self.acks.subscribe();
+        matches!(
+            tokio::time::timeout(timeout, rx.wait_for(|acks| acked(acks))).await,
+            Ok(Ok(_))
+        )
     }
 
     pub async fn connect(&mut self, addr: Address) {
@@ -495,6 +519,11 @@ impl AACPManager {
     }
 
     pub async fn receive_packet(&self, packet: &[u8]) {
+        if packet.starts_with(&HANDSHAKE_ACK_PREFIX) {
+            debug!("Handshake acknowledged");
+            self.acks.send_modify(|acks| acks.handshake = true);
+            return;
+        }
         if !packet.starts_with(&HEADER_BYTES) {
             debug!(
                 "Received packet does not start with expected header: {}",
@@ -511,6 +540,10 @@ impl AACPManager {
         let payload = &packet[4..];
 
         match opcode {
+            opcodes::FEATURES_ACK => {
+                debug!("Feature flags acknowledged");
+                self.acks.send_modify(|acks| acks.features = true);
+            }
             opcodes::BATTERY_INFO => {
                 if payload.len() < 3 {
                     error!("Battery Info packet too short: {}", hex::encode(payload));
@@ -1253,4 +1286,26 @@ async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
         }
     }
     info!("Send thread finished.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn recognises_the_handshake_and_feature_acks() {
+        let m = AACPManager::new();
+        assert!(!m.wait_for_ack(|a| a.handshake, Duration::ZERO).await);
+
+        // Ordinary traffic doesn't count as an acknowledgement.
+        m.receive_packet(&[0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x00, 0x00]).await;
+        assert!(!m.wait_for_ack(|a| a.handshake, Duration::ZERO).await);
+
+        m.receive_packet(&[0x01, 0x00, 0x04, 0x00, 0x00, 0x00]).await;
+        assert!(m.wait_for_ack(|a| a.handshake, Duration::ZERO).await);
+        assert!(!m.wait_for_ack(|a| a.features, Duration::ZERO).await);
+
+        m.receive_packet(&[0x04, 0x00, 0x04, 0x00, 0x2b, 0x00, 0x00]).await;
+        assert!(m.wait_for_ack(|a| a.features, Duration::ZERO).await);
+    }
 }

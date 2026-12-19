@@ -5,12 +5,17 @@ use crate::ui::messages::BluetoothUIMessage;
 use crate::ui::tray::MyTray;
 use bluer::Address;
 use ksni::Handle;
-use log::{debug, error, info};
+use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio::time::{Duration, sleep};
 use crate::utils::get_app_settings_path;
+
+/// How long each step of the opening exchange waits for the AirPods' acknowledgement.
+const HANDSHAKE_STEP_TIMEOUT: Duration = Duration::from_secs(2);
+/// When to ask for notifications again if no battery has arrived.
+const NOTIFY_REREQUEST_AFTER: Duration = Duration::from_secs(2);
 
 pub struct AirPodsDevice {
     pub mac_address: Address,
@@ -49,24 +54,41 @@ impl AirPodsDevice {
                 .await;
         }
 
+        // Each opening request waits for the AirPods to acknowledge the one
+        // before it, but never for long: carrying on after a timeout is what
+        // the fixed delays used to do anyway.
         info!("Sending handshake");
         if let Err(e) = aacp_manager.send_handshake().await {
             error!("Failed to send handshake to AirPods device: {}", e);
         }
-
-        sleep(Duration::from_millis(300)).await;
+        if !aacp_manager.wait_for_ack(|acks| acks.handshake, HANDSHAKE_STEP_TIMEOUT).await {
+            warn!("The AirPods didn't acknowledge the handshake, carrying on");
+        }
 
         info!("Setting feature flags");
         if let Err(e) = aacp_manager.send_set_feature_flags_packet().await {
             error!("Failed to set feature flags: {}", e);
         }
-
-        sleep(Duration::from_millis(300)).await;
+        if !aacp_manager.wait_for_ack(|acks| acks.features, HANDSHAKE_STEP_TIMEOUT).await {
+            warn!("The AirPods didn't acknowledge the feature flags, carrying on");
+        }
 
         info!("Requesting notifications");
         if let Err(e) = aacp_manager.send_notification_request().await {
             error!("Failed to request notifications: {}", e);
         }
+        // The battery is the first thing the AirPods send once notifications are
+        // on; if it hasn't come, the request was probably lost, so ask once more.
+        let rerequest = aacp_manager.clone();
+        tokio::spawn(async move {
+            sleep(NOTIFY_REREQUEST_AFTER).await;
+            if rerequest.state.lock().await.battery_info.is_empty() {
+                info!("No battery from the AirPods yet, requesting notifications again");
+                if let Err(e) = rerequest.send_notification_request().await {
+                    error!("Failed to request notifications: {}", e);
+                }
+            }
+        });
 
         info!("sending some packet");
         if let Err(e) = aacp_manager.send_some_packet().await {
