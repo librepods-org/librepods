@@ -361,9 +361,10 @@ impl App {
                                                 AirPodsNoiseControlMode::NoiseCancellation,
                                                 AirPodsNoiseControlMode::Adaptive
                                             ];
-                                            if state.control_command_status_list.iter().any(|status| {
+                                            // Unreported (e.g. AirPods Pro 3) counts as allowed.
+                                            if !state.control_command_status_list.iter().any(|status| {
                                                 status.identifier == ControlCommandIdentifiers::AllowOffOption &&
-                                                matches!(status.value.as_slice(), [0x01])
+                                                matches!(status.value.as_slice(), [0x02])
                                             }) {
                                                 modes.insert(0, AirPodsNoiseControlMode::Off);
                                             }
@@ -378,9 +379,9 @@ impl App {
                                         status.identifier == ControlCommandIdentifiers::AdaptiveVolumeConfig &&
                                         matches!(status.value.as_slice(), [0x01])
                                     }),
-                                    allow_off_mode: state.control_command_status_list.iter().any(|status| {
+                                    allow_off_mode: !state.control_command_status_list.iter().any(|status| {
                                         status.identifier == ControlCommandIdentifiers::AllowOffOption &&
-                                        matches!(status.value.as_slice(), [0x01])
+                                        matches!(status.value.as_slice(), [0x02])
                                     }),
                                 }));
                             }

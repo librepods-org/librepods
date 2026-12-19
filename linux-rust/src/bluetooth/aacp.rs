@@ -980,7 +980,37 @@ impl AACPManager {
             data.push(value.get(i).copied().unwrap_or(0));
         }
         let packet = [opcode.as_slice(), data.as_slice()].concat();
-        self.send_data_packet(&packet).await
+        let result = self.send_data_packet(&packet).await;
+
+        // Some models (e.g. AirPods Pro 3) never echo AllowOffOption back, so apply it
+        // locally to keep the tray and the window in sync with what we just sent.
+        if result.is_ok() && identifier == ControlCommandIdentifiers::AllowOffOption {
+            let value = vec![value.first().copied().unwrap_or(0)];
+            let status = ControlCommandStatus {
+                identifier,
+                value: value.clone(),
+            };
+            let mut state = self.state.lock().await;
+            if let Some(existing) = state
+                .control_command_status_list
+                .iter_mut()
+                .find(|s| s.identifier == identifier)
+            {
+                existing.value = value.clone();
+            } else {
+                state.control_command_status_list.push(status.clone());
+            }
+            if let Some(subscribers) = state.control_command_subscribers.get(&identifier) {
+                for sub in subscribers {
+                    let _ = sub.send(value.clone());
+                }
+            }
+            if let Some(ref tx) = state.event_tx {
+                let _ = tx.send(AACPEvent::ControlCommand(status));
+            }
+        }
+
+        result
     }
 
     pub async fn send_media_information_new_device(
