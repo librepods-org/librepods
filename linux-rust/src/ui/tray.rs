@@ -108,7 +108,9 @@ impl ksni::Tray for MyTray {
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::*;
-        let allow_off = self.allow_off_option == Some(0x01);
+        // Some models (e.g. AirPods Pro 3) never report AllowOffOption but accept Off
+        // anyway, so only hide Off when the AirPods explicitly say it's disabled.
+        let allow_off = self.allow_off_option != Some(0x02);
         let options = if allow_off {
             vec![
                 ("Off", 0x01),

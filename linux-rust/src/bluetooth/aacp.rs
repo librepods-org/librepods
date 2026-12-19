@@ -974,13 +974,73 @@ impl AACPManager {
         identifier: ControlCommandIdentifiers,
         value: &[u8],
     ) -> Result<()> {
-        let opcode = [opcodes::CONTROL_COMMAND, 0x00];
-        let mut data = vec![identifier as u8];
-        for i in 0..4 {
-            data.push(value.get(i).copied().unwrap_or(0));
+        // AirPods Pro 3 ignore Off until AllowOffOption is on, and never report
+        // it, so turn it on first. (Measured on real Pro 3s by the Pods project,
+        // https://github.com/superultrainc/pods.)
+        if identifier == ControlCommandIdentifiers::ListeningMode
+            && value.first() == Some(&0x01)
+            && !self.off_option_enabled().await
+        {
+            info!("Allowing the Off listening mode before selecting it");
+            self.send_data_packet(&control_command_packet(
+                ControlCommandIdentifiers::AllowOffOption,
+                &[0x01],
+            ))
+            .await?;
+            self.echo_allow_off(vec![0x01]).await;
         }
-        let packet = [opcode.as_slice(), data.as_slice()].concat();
-        self.send_data_packet(&packet).await
+
+        let result = self
+            .send_data_packet(&control_command_packet(identifier, value))
+            .await;
+
+        // Some models (e.g. AirPods Pro 3) never echo AllowOffOption back, so apply it
+        // locally to keep the tray and the window in sync with what we just sent.
+        if result.is_ok() && identifier == ControlCommandIdentifiers::AllowOffOption {
+            self.echo_allow_off(vec![value.first().copied().unwrap_or(0)])
+                .await;
+        }
+
+        result
+    }
+
+    async fn off_option_enabled(&self) -> bool {
+        self.state
+            .lock()
+            .await
+            .control_command_status_list
+            .iter()
+            .any(|s| {
+                s.identifier == ControlCommandIdentifiers::AllowOffOption
+                    && s.value.first() == Some(&0x01)
+            })
+    }
+
+    /// Records an AllowOffOption value we sent as if the AirPods had reported it.
+    async fn echo_allow_off(&self, value: Vec<u8>) {
+        let identifier = ControlCommandIdentifiers::AllowOffOption;
+        let status = ControlCommandStatus {
+            identifier,
+            value: value.clone(),
+        };
+        let mut state = self.state.lock().await;
+        if let Some(existing) = state
+            .control_command_status_list
+            .iter_mut()
+            .find(|s| s.identifier == identifier)
+        {
+            existing.value = value.clone();
+        } else {
+            state.control_command_status_list.push(status.clone());
+        }
+        if let Some(subscribers) = state.control_command_subscribers.get(&identifier) {
+            for sub in subscribers {
+                let _ = sub.send(value.clone());
+            }
+        }
+        if let Some(ref tx) = state.event_tx {
+            let _ = tx.send(AACPEvent::ControlCommand(status));
+        }
     }
 
     pub async fn send_media_information_new_device(
@@ -1202,6 +1262,13 @@ impl AACPManager {
     }
 }
 
+/// A control command: opcode, identifier, then a four-byte value padded with zeros.
+fn control_command_packet(identifier: ControlCommandIdentifiers, value: &[u8]) -> Vec<u8> {
+    let mut packet = vec![opcodes::CONTROL_COMMAND, 0x00, identifier as u8];
+    packet.extend((0..4).map(|i| value.get(i).copied().unwrap_or(0)));
+    packet
+}
+
 async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
     let mut buf = vec![0u8; 1024];
     loop {
@@ -1253,4 +1320,17 @@ async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
         }
     }
     info!("Send thread finished.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_command_packets_pad_the_value_to_four_bytes() {
+        assert_eq!(
+            control_command_packet(ControlCommandIdentifiers::AllowOffOption, &[0x01]),
+            [opcodes::CONTROL_COMMAND, 0x00, 0x34, 0x01, 0x00, 0x00, 0x00]
+        );
+    }
 }
