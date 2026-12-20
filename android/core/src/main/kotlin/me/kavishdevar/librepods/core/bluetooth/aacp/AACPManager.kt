@@ -791,13 +791,14 @@ class AACPManager(private val device: AppleDevice) {
         }
         Log.d(TAG, "Sending Media Information packet to $targetMac")
 
-        val buffer = ByteBuffer.allocate(138)
+        val streamingBytes = (if (streamingState) "YES" else "NO").toByteArray()
+        val buffer = ByteBuffer.allocate(136 + streamingBytes.size)
         buffer.put(
             targetMac.value.split(":").map { it.toInt(16).toByte() }.toByteArray().reversedArray()
         )
         buffer.put(
             byteArrayOf(
-                0x82.toByte(), // related to the length
+                (0x80 + streamingBytes.size).toByte(), // related to the length
                 0x00
             )
         )
@@ -807,8 +808,8 @@ class AACPManager(private val device: AppleDevice) {
         buffer.put("com.google.ios.youtube".toByteArray()) // package name, hardcoding for now, aforementioned reason
         buffer.put(byteArrayOf(0x52)) // 'R'
         buffer.put("HostStreamingState".toByteArray())
-        buffer.put(byteArrayOf(0x42)) // 'B'
-        buffer.put((if (streamingState) "YES" else "NO").toByteArray()) // streaming state
+        buffer.put(byteArrayOf((0x40 + streamingBytes.size).toByte())) // 'B' (0x42 for "NO", 0x43 for "YES")
+        buffer.put(streamingBytes) // streaming state
         buffer.put(0x49) // 'I'
         buffer.put("btAddress".toByteArray()) // self MAC
         buffer.put(0x51) // 'Q'
