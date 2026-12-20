@@ -99,9 +99,11 @@ fun IslandContent(
     val animRadius = remember { Animatable(0f) }
     val animBorderWidth = remember { Animatable(0f) }
 
+    val isMaterial = islandSettings.useMaterialStyle
+
     val springSpec = spring<Float>(
-        dampingRatio = if (islandState == IslandState.CLOSE) Spring.DampingRatioNoBouncy else Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessLow
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = if (isMaterial) Spring.StiffnessMedium else Spring.StiffnessLow
     )
 
     LaunchedEffect(
@@ -163,19 +165,30 @@ fun IslandContent(
         animationSpec = tween(100)
     )
 
-    val backgroundColor = islandSettings.expandedBackgroundColor.resolve()
+    val backgroundColor = if (isMaterial) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        islandSettings.expandedBackgroundColor.resolve()
+    }
 
     val backgroundColorWithAlpha = animateColorAsState(
         targetValue = when (islandState) {
             IslandState.EXPANDED -> backgroundColor.copy(alpha = islandSettings.expandedBackgroundAlpha)
-            IslandState.COMPACT -> Color.Black
+            IslandState.COMPACT -> if (isMaterial) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black
             IslandState.CLOSE -> backgroundColor.copy(alpha = 0f)
         },
-        animationSpec = tween(100)
+        animationSpec = tween(if (isMaterial) 120 else 100)
     )
 
-    val textColor = if (islandSettings.expandedBackgroundColor is OverlayBackgroundColor.Default) Color.White else contentColorFor(backgroundColor)
-    val shape = RoundedCornerShape(with(density) { animRadius.value.toDp() } )
+    val textColor = when {
+        isMaterial -> MaterialTheme.colorScheme.onSurface
+        islandSettings.expandedBackgroundColor is OverlayBackgroundColor.Default -> Color.White
+        else -> contentColorFor(backgroundColor)
+    }
+    val shape = RoundedCornerShape(
+        if (isMaterial && islandState == IslandState.EXPANDED) 28.dp
+        else with(density) { animRadius.value.toDp() }
+    )
 
     val typeText = when (type) {
         IslandType.CONNECTED -> stringResource(R.string.island_connected_text)
@@ -289,7 +302,7 @@ fun IslandContent(
                 verticalAlignment = if (bottomAlign && islandState == IslandState.EXPANDED) Alignment.Bottom else Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                val useMonochrome = when (islandState) {
+                val useMonochrome = isMaterial || when (islandState) {
                     IslandState.EXPANDED -> islandSettings.expandedUseMonochrome
                     IslandState.COMPACT -> islandSettings.compactUseMonochrome
                     IslandState.CLOSE -> islandSettings.compactUseMonochrome
@@ -301,7 +314,7 @@ fun IslandContent(
                         Icon(
                             imageVector = LocalIcons.current.AirPodsPro3,
                             contentDescription = null,
-                            tint = textColor,
+                            tint = if (isMaterial) MaterialTheme.colorScheme.primary else textColor,
                             modifier = Modifier.fillMaxHeight(0.8f)
                         )
                     } else {
@@ -423,7 +436,7 @@ fun IslandContent(
             }
 
             AnimatedVisibility(
-                visible = islandSettings.showListeningModeControl && islandState == IslandState.EXPANDED,
+                visible = islandSettings.showListeningModeControl && islandState == IslandState.EXPANDED && !isMaterial,
                 enter = fadeIn(animationSpec = tween(180, delayMillis = 80)),
                 exit = fadeOut(animationSpec = tween(100)),
                 modifier = Modifier

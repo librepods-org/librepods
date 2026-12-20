@@ -15,6 +15,8 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -72,6 +74,7 @@ import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
+import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.data.app.OverlayBackgroundColor
 import me.kavishdevar.librepods.data.app.ProximityCardSettings
 import me.kavishdevar.librepods.data.app.resolve
@@ -118,10 +121,20 @@ fun ProximityCardContent(
     val coroutineScope = rememberCoroutineScope()
     val offsetY = remember { Animatable(0f) }
 
-    val backgroundColor = settings.backgroundColor.resolve().copy(alpha = settings.backgroundAlpha)
+    val isMaterial = settings.useMaterialStyle
+
+    val backgroundColor = if (isMaterial) {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.backgroundAlpha)
+    } else {
+        settings.backgroundColor.resolve().copy(alpha = settings.backgroundAlpha)
+    }
 
     val darkTheme = backgroundColor.luminance() < 0.5f
-    val textColor = if (settings.backgroundColor is OverlayBackgroundColor.Default) if (darkTheme) Color.White else Color.Black else contentColorFor(backgroundColor)
+    val textColor = when {
+        isMaterial -> MaterialTheme.colorScheme.onSurface
+        settings.backgroundColor is OverlayBackgroundColor.Default -> if (darkTheme) Color.White else Color.Black
+        else -> contentColorFor(backgroundColor)
+    }
 
     val context = LocalContext.current
 
@@ -154,7 +167,7 @@ fun ProximityCardContent(
     val heightDp = with(density) { settings.height.toDp() }
     val borderRadiusDp = with(density) { settings.borderRadius.toDp() }
 
-    val shape = RoundedCornerShape(borderRadiusDp)
+    val shape = if (isMaterial) RoundedCornerShape(28.dp) else RoundedCornerShape(borderRadiusDp)
 
     Box(
         modifier = Modifier
@@ -164,14 +177,28 @@ fun ProximityCardContent(
     ) {
         AnimatedVisibility(
             visibleState = visibilityState,
-            enter = slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = tween(durationMillis = 300)
-            ),
-            exit = slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(durationMillis = 250)
-            )
+            enter = if (isMaterial) {
+                fadeIn(tween(150)) + slideInVertically(
+                    initialOffsetY = { it / 6 },
+                    animationSpec = tween(durationMillis = 200)
+                )
+            } else {
+                slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(durationMillis = 300)
+                )
+            },
+            exit = if (isMaterial) {
+                fadeOut(tween(120)) + slideOutVertically(
+                    targetOffsetY = { it / 6 },
+                    animationSpec = tween(durationMillis = 150)
+                )
+            } else {
+                slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(durationMillis = 250)
+                )
+            }
         ) {
             Surface(
                 modifier = Modifier
@@ -234,58 +261,69 @@ fun ProximityCardContent(
                         )
                     }
                 }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(28.dp),
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.headlineSmallEmphasized.copy(fontWeight = FontWeight.SemiBold),
-                        color = textColor,
-                        maxLines = 2,
-                        softWrap = true,
-                        modifier = Modifier.padding(horizontal = 32.dp),
-                        textAlign = TextAlign.Center
+                if (isMaterial) {
+                    MaterialProximityCardBody(
+                        name = name,
+                        batteries = batteries,
+                        primaryImageRes = primaryImageRes,
+                        airPodsConnected = airPodsConnected,
+                        showConnectButton = settings.showConnectButton,
+                        onConnect = onConnect
                     )
-
-                    Box(
+                } else {
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.Center
+                            .fillMaxSize()
+                            .padding(28.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (settings.useVideo) {
-                            VideoBatteryLayout(
-                                batteryList = batteries,
-                                videoResId = videoResId,
-                                surfaceColor = backgroundColor
-                            )
-                        } else {
-                            BatteryView(
-                                batteryList = batteries,
-                                primaryImageRes = primaryImageRes,
-                                caseImageRes = caseImageRes,
-                                surfaceColor = backgroundColor
-                            )
-                        }
-                    }
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.headlineSmallEmphasized.copy(fontWeight = FontWeight.SemiBold),
+                            color = textColor,
+                            maxLines = 2,
+                            softWrap = true,
+                            modifier = Modifier.padding(horizontal = 32.dp),
+                            textAlign = TextAlign.Center
+                        )
 
-                    AnimatedVisibility(settings.showConnectButton && !airPodsConnected) {
-                        StyledButton(
-                            onClick = onConnect,
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            materialButtonStyle = MaterialButtonStyle.Outlined
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = stringResource(R.string.connect),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = textColor
-                            )
+                            if (settings.useVideo) {
+                                VideoBatteryLayout(
+                                    batteryList = batteries,
+                                    videoResId = videoResId,
+                                    surfaceColor = backgroundColor
+                                )
+                            } else {
+                                BatteryView(
+                                    batteryList = batteries,
+                                    primaryImageRes = primaryImageRes,
+                                    caseImageRes = caseImageRes,
+                                    surfaceColor = backgroundColor
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(settings.showConnectButton && !airPodsConnected) {
+                            StyledButton(
+                                onClick = onConnect,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                materialButtonStyle = MaterialButtonStyle.Outlined
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.connect),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = textColor
+                                )
+                            }
                         }
                     }
                 }
@@ -473,4 +511,149 @@ fun LoopingVideoView(
             }
         }
     )
+}
+
+@Composable
+private fun MaterialProximityCardBody(
+    name: String,
+    batteries: Set<Battery>,
+    @DrawableRes primaryImageRes: Int,
+    airPodsConnected: Boolean,
+    showConnectButton: Boolean,
+    onConnect: () -> Unit
+) {
+    val sortedBatteries = remember(batteries) {
+        val order = mapOf(
+            BatteryComponent.LEFT to 0,
+            BatteryComponent.RIGHT to 1,
+            BatteryComponent.CASE to 2,
+            BatteryComponent.HEADSET to 3
+        )
+        batteries
+            .filter { it.level >= 0 }
+            .sortedBy { order[it.component] ?: 99 }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                softWrap = true,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = stringResource(
+                    if (airPodsConnected) R.string.connection_state_connected
+                    else R.string.connection_state_ready
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (airPodsConnected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(116.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = flatAirPodsIcon(primaryImageRes),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(64.dp)
+                )
+            }
+        }
+
+        if (sortedBatteries.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                sortedBatteries.forEach { battery ->
+                    val label = when (battery.component) {
+                        BatteryComponent.LEFT -> "L"
+                        BatteryComponent.RIGHT -> "R"
+                        BatteryComponent.CASE -> "Case"
+                        BatteryComponent.HEADSET -> "Battery"
+                    }
+                    val isCharging = battery.status == BatteryStatus.CHARGING
+                    Surface(
+                        color = if (isCharging) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isCharging) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                }
+                            )
+                            Text(
+                                text = "${battery.level}%",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isCharging) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(showConnectButton && !airPodsConnected) {
+            StyledButton(
+                onClick = onConnect,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                materialButtonStyle = MaterialButtonStyle.Filled
+            ) {
+                Text(
+                    text = stringResource(R.string.connect),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
 }

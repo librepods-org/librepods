@@ -25,5 +25,7 @@ data class ProximityCardSettings(
 
     val requireBothBudsInCase: Boolean = true,
 
-    val showCloseButton: Boolean = true
+    val showCloseButton: Boolean = true,
+
+    val useMaterialStyle: Boolean = false
 )
