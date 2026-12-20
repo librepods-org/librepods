@@ -223,6 +223,12 @@ private fun StyledToggleContent(
             else -> RoundedCornerShape(8.dp)
         }
         Column (modifier = modifier) {
+            val toggleWithHaptics: (Boolean) -> Unit = { newChecked ->
+                haptics.performHapticFeedback(
+                    if (newChecked) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff
+                )
+                onCheckedChange(newChecked)
+            }
             SegmentedListItem(
                 shapes = ListItemDefaults.shapes().copy(
                     shape = defaultShape,
@@ -230,11 +236,11 @@ private fun StyledToggleContent(
                     selectedShape = RoundedCornerShape(24.dp),
                     hoveredShape = RoundedCornerShape(24.dp),
                 ),
-                onClick = { onCheckedChange(!currentChecked) },
+                onClick = { toggleWithHaptics(!currentChecked) },
                 trailingContent = {
                     Switch(
                         checked = currentChecked,
-                        onCheckedChange = onCheckedChange,
+                        onCheckedChange = toggleWithHaptics,
                         modifier = Modifier.padding(end = if (header) 8.dp else 0.dp),
                         enabled = enabled,
                         thumbContent = if (LocalAccessibilitySettings.current.differentiateWithoutColor) {
