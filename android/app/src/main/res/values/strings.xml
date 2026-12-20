@@ -463,4 +463,7 @@
     <string name="show_close_button">Show close button</string>
     <string name="angular_velocity">Angular velocity</string>
     <string name="test_head_gestures">Test Head Gestures</string>
+    <string name="widgets">Widgets</string>
+    <string name="material_3_widgets">Material 3 widgets</string>
+    <string name="material_3_widgets_description">Use system colors and Material 3 progress indicators (wavy when charging) on home screen widgets.</string>
 </resources>

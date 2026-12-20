@@ -81,5 +81,8 @@ data class AppSettingsEntity(
     val islandSettings: IslandSettings = IslandSettings(),
 
     @ColumnInfo(defaultValue = "X'BFFF'")
-    val proximityCardSettings: ProximityCardSettings = ProximityCardSettings()
+    val proximityCardSettings: ProximityCardSettings = ProximityCardSettings(),
+
+    @ColumnInfo(defaultValue = "0")
+    val widgetMaterialStyle: Boolean = false
 )

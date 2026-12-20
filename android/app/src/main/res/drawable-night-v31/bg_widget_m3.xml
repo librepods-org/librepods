@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/system_neutral1_900" />
+            <corners android:radius="32dp" />
+        </shape>
+    </item>
+</layer-list>

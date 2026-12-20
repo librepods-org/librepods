@@ -36,8 +36,14 @@ class NoiseControlWidget : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        val useM3 = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getBoolean("widget_material_style", false)
+
         for (appWidgetId in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.listening_mode_widget)
+            if (useM3) {
+                views.setInt(R.id.listening_mode_widget, "setBackgroundResource", R.drawable.bg_widget_m3)
+            }
 
             val intent = Intent(context, LibrePodsService::class.java).apply {
                 action = "ACTION_SET_ANC_MODE"
