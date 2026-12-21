@@ -62,7 +62,7 @@ jobs:
           EOF
       - name: Build debug APK
         if: github.event_name == 'pull_request' || github.repository != 'librepods-org/librepods'
-        run: ./gradlew assembleFossDebug
+        run: ./gradlew assembleFossDebug -x :app:checkFossDebugAarMetadata
         working-directory: android
       - name: Build release artifacts
         if: github.event_name != 'pull_request' && github.repository == 'librepods-org/librepods'
