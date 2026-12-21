@@ -49,7 +49,7 @@ jobs:
       - name: Accept Licenses
         run: yes | sdkmanager --licenses
       - name: Install Android SDK components
-        run: sdkmanager --channel=3 "platforms;android-37" "ndk;30.0.14904198"
+        run: sdkmanager "platforms;android-36" "ndk;30.0.14904198"
 
       - name: Create local.properties
         if: github.event_name != 'pull_request' && github.repository == 'librepods-org/librepods'

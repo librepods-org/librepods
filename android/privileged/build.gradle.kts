@@ -6,7 +6,7 @@ android {
     namespace = "me.kavishdevar.librepods.privileged"
 
     compileSdk {
-        version = release(37)
+        version = release(36)
     }
 
     defaultConfig {

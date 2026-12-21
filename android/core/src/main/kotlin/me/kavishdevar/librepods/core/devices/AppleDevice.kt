@@ -178,9 +178,9 @@ class AppleDevice(
         aacp.disconnect()
 //        att.disconnect()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+        if (Build.VERSION.SDK_INT >= 37) {
             try {
-                bluetoothDevice.disconnect()
+                BluetoothDevice::class.java.getMethod("disconnect").invoke(bluetoothDevice)
             } catch (e: Exception) {
                 Log.e(TAG, "couldn't disconnect bluetooth device", e)
             }

@@ -74,11 +74,11 @@ android {
         }
     }
     namespace = "me.kavishdevar.librepods"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "me.kavishdevar.librepods"
-        targetSdk = 37
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
     }
