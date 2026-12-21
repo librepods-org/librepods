@@ -76,8 +76,10 @@ The app does not currently provide head tracking information to Android for the 
 
 Spatializing stereo sound is beyond this project's scope and will never be available. Many OEMs have an implementation of their own for this.
 
-## Heart Rate Monitoring (AirPods Pro 3 and later)
-This is being worked upon, check the #⁠reverse-engineering channel on the LibrePods Discord server for more information. If it is ever implemented, it will most likely need root on Android.
+## Heart Rate Monitoring (supported AirPods models)
+The Android rewrite can read heart-rate measurements from supported AirPods models. Enable **Start monitoring when connected** in the device's Heart Rate settings to start sensing automatically; this uses more battery.
+
+When Health Connect write permission is granted, LibrePods saves timestamped heart-rate readings as hearable-device measurements. Allow Google Fit to read LibrePods heart-rate data in Health Connect so compatible workouts can use readings recorded during exercise. LibrePods does not create workout sessions.
 
 ## High quality two-way audio
 On iOS/iPadOS, you can continue using A2DP while AirPods send the audio stream from its microphone over AACP. 

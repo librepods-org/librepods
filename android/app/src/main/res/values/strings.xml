@@ -326,8 +326,8 @@
     <string name="no_heart_rate_data">No heart rate data</string>
     <string name="one_second">1 second</string>
     <string name="one_minute">1 minute</string>
-    <string name="permission_healthconnect">Write heart rate to Health Connect</string>
-    <string name="permission_description_healthconnect">Allows the app to write heart rate data to Android\'s Health Connect platform.</string>
+    <string name="permission_healthconnect">Share heart rate with Health Connect</string>
+    <string name="permission_description_healthconnect">LibrePods saves timestamped readings to Health Connect. Allow Google Fit to read LibrePods heart-rate data in Health Connect so compatible workouts can use readings recorded during exercise.</string>
     <string name="required_permissions">Required Permissions</string>
     <string name="bluetooth">Bluetooth</string>
     <string name="permission_description_bluetooth">Required to communicate with AirPods.</string>
@@ -342,6 +342,8 @@
     <string name="debug_mode_description">Shows extra information and settings.</string>
     <string name="interaction">Interaction</string>
     <string name="heart_rate_monitoring">Heart Rate Monitoring</string>
+    <string name="auto_start_heart_rate_monitoring">Start monitoring when connected</string>
+    <string name="auto_start_heart_rate_monitoring_description">Automatically start heart-rate sensing when these AirPods connect. Uses more battery; sharing readings with fitness apps requires Health Connect permission.</string>
     <string name="hrm_alert_description">Sends a notification when your heart rate is above the threshold. Consumes more battery.</string>
     <string name="heart_rate_alert">Heart rate alert</string>
     <string name="heart_rate_alert_threshold">Alert threshold</string>

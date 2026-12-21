@@ -298,6 +298,20 @@ fun HeartRateScreen(
             }
 
             StyledToggle(
+                label = stringResource(R.string.auto_start_heart_rate_monitoring),
+                description = stringResource(R.string.auto_start_heart_rate_monitoring_description),
+                checked = settings.autoStartHeartRateMonitoring,
+                onCheckedChange = { enabled ->
+                    updateSettings {
+                        it.copy(autoStartHeartRateMonitoring = enabled)
+                    }
+                    if (enabled && state.hrmState == BuddyState.INACTIVE) {
+                        startHr()
+                    }
+                },
+            )
+
+            StyledToggle(
                 label = stringResource(R.string.heart_rate_alert),
                 description = stringResource(R.string.hrm_alert_description),
                 checked = settings.hrmAlertEnabled,

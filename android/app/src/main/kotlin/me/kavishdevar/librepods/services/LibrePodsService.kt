@@ -20,10 +20,8 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Binder
-import android.os.Build
 import android.os.IBinder
 import android.os.ParcelUuid
-import android.os.ext.SdkExtensions
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
@@ -54,6 +52,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifi
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.bluetooth.ble.BLEManager
 import me.kavishdevar.librepods.core.data.apple.AccessoryState
+import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
@@ -362,44 +361,16 @@ class LibrePodsService: Service() {
         }
 
         when (device) {
-            is AppleDevice -> CoroutineScope(Dispatchers.IO).launch {
-                Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
-
-                appleRepository.load(device.macAddress)?.let { entity ->
-                    val cache = entity.cache
-                    Log.i(
-                        TAG,
-                        "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
-                    )
-                    val settings = entity.settings
-                    Log.i(
-                        TAG,
-                        "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
-                    )
-                    val metadata = entity.metadata
-                    Log.i(
-                        TAG,
-                        "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
-                    )
-
-                    device.loadInitialState(
-                        state = AppleState().copy(
-                            capabilities = cache.capabilities,
-                            magicKeys = cache.magicKeys,
-                            controlStates = cache.controlStates,
-                        ),
-                        settings = settings,
-                        metadata = metadata
-                    )
-
-                    if (device.settings.value.hrmAlertEnabled) {
-                        device.startHr()
-                    }
+            is AppleDevice -> serviceCoroutineScope.launch {
+                if (device.connectionState.value != ConnectionState.CONNECTED && !device.connect()) {
+                    Log.w(TAG, "Could not connect device ${device.macAddress.toRedactedString()}")
+                    return@launch
                 }
+                startHeartRateMonitoringIfEnabled(device)
             }
-        }
 
-        device.connect()
+            else -> device.connect()
+        }
 
         Log.i(
             TAG,
@@ -555,6 +526,7 @@ class LibrePodsService: Service() {
                     )
                 }
 
+                startHeartRateMonitoringIfEnabled(device)
                 observeAppleState(device)
                 observeAppleSettings(device)
                 observeAppleMetadata(device)
@@ -565,6 +537,20 @@ class LibrePodsService: Service() {
         if (device != null) observeConnectionState(device)
 
         return device
+    }
+
+    private fun startHeartRateMonitoringIfEnabled(device: AppleDevice) {
+        if (device.connectionState.value != ConnectionState.CONNECTED) return
+
+        val settings = device.settings.value
+        if (
+            (settings.autoStartHeartRateMonitoring || settings.hrmAlertEnabled) &&
+            device.state.value.hrmState == BuddyState.INACTIVE
+        ) {
+            if (!device.startHr()) {
+                Log.w(TAG, "Could not start heart-rate monitoring for ${device.macAddress.toRedactedString()}")
+            }
+        }
     }
 
     fun observeConnectionState(device: Device<*, *, *>) {
@@ -1402,41 +1388,40 @@ class LibrePodsService: Service() {
             }
         }
 
-        CoroutineScope(Dispatchers.IO).launch {
-            if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) >= 7) {
-                if (checkSelfPermission(HealthPermission.getWritePermission(HeartRateRecord::class)) != PackageManager.PERMISSION_GRANTED) return@launch
-                val healthConnectHeartRateSample = HeartRateRecord.Sample(
-                    time = heartRateSample.timestamp.toJavaInstant(),
-                    beatsPerMinute = heartRateSample.bpm.toLong()
-                )
+        serviceCoroutineScope.launch {
+            val client = healthConnectClient
+            if (client == null) {
+                Log.w(TAG, "Health Connect client not available")
+                return@launch
+            }
+            if (checkSelfPermission(HealthPermission.getWritePermission(HeartRateRecord::class)) != PackageManager.PERMISSION_GRANTED) {
+                return@launch
+            }
 
-                val zoneOffset =
-                    ZoneOffset.systemDefault().rules.getOffset(heartRateSample.timestamp.toJavaInstant())
-
-                val heartRateRecord = HeartRateRecord(
-                    startTime = (heartRateSample.timestamp - interval).toJavaInstant(),
-                    endTime = heartRateSample.timestamp.toJavaInstant(),
-                    startZoneOffset = zoneOffset,
-                    endZoneOffset = zoneOffset,
-                    samples = listOf(healthConnectHeartRateSample),
-                    metadata = androidx.health.connect.client.records.metadata.Metadata.autoRecorded(
-                        device = androidx.health.connect.client.records.metadata.Device(type = androidx.health.connect.client.records.metadata.Device.TYPE_HEARABLE)
+            val sampleTime = heartRateSample.timestamp.toJavaInstant()
+            val zoneOffset = ZoneOffset.systemDefault().rules.getOffset(sampleTime)
+            val heartRateRecord = HeartRateRecord(
+                startTime = (heartRateSample.timestamp - interval).toJavaInstant(),
+                endTime = sampleTime,
+                startZoneOffset = zoneOffset,
+                endZoneOffset = zoneOffset,
+                samples = listOf(
+                    HeartRateRecord.Sample(
+                        time = sampleTime,
+                        beatsPerMinute = heartRateSample.bpm.toLong()
+                    )
+                ),
+                metadata = androidx.health.connect.client.records.metadata.Metadata.autoRecorded(
+                    device = androidx.health.connect.client.records.metadata.Device(
+                        type = androidx.health.connect.client.records.metadata.Device.TYPE_HEARABLE
                     )
                 )
+            )
 
-                if (healthConnectClient != null) {
-                    CoroutineScope(Dispatchers.IO).launch {
-                        try {
-                            healthConnectClient!!.insertRecords(listOf(heartRateRecord))
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error inserting heart rate record", e)
-                        }
-                    }
-                } else {
-                    Log.w(TAG, "Health Connect client not available")
-                }
-            } else {
-                Log.d(TAG, "U SDK Extension <7")
+            try {
+                client.insertRecords(listOf(heartRateRecord))
+            } catch (e: Exception) {
+                Log.e(TAG, "Error inserting heart rate record", e)
             }
         }
     }

@@ -42,6 +42,7 @@ data class AppleSettings(
     val conversationAwarenessVolume: Float = 43f,
     val conversationAwarenessReducedVolume: Float = 20f,
 
+    val autoStartHeartRateMonitoring: Boolean = false,
     val hrmAlertEnabled: Boolean = false,
     @IntRange(from = 120, to = 200) val hrmAlertThreshold: Int = 150,
 ): DeviceSettings
