@@ -20,12 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -42,14 +46,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
+import androidx.health.connect.client.permission.HealthPermission
+import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import kotlinx.coroutines.flow.debounce
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.devices.AppleSettings
+import me.kavishdevar.librepods.health.ActiveWorkout
 import me.kavishdevar.librepods.presentation.components.primitives.StyledIconButton
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
@@ -73,12 +78,16 @@ fun HeartRateRoute(
     navigateBack: (() -> Unit)?
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val activeWorkout by viewModel.activeWorkout.collectAsState()
 
     HeartRateScreen(
         uiState = uiState,
+        activeWorkout = activeWorkout,
         navigateBack = navigateBack,
         startHr = viewModel::startHr,
         stopHr = viewModel::stopHr,
+        startWorkout = viewModel::startWorkout,
+        stopWorkout = viewModel::stopWorkout,
         setHrRange = viewModel::setHrRange,
         updateSettings = viewModel::updateSettings
     )
@@ -87,9 +96,12 @@ fun HeartRateRoute(
 @Composable
 fun HeartRateScreen(
     uiState: AppleUiState,
+    activeWorkout: ActiveWorkout?,
     navigateBack: (() -> Unit)?,
     startHr: () -> Unit,
     stopHr: () -> Unit,
+    startWorkout: (Int) -> Boolean,
+    stopWorkout: () -> Unit,
     setHrRange: (ClosedRange<Long>) -> Unit,
     updateSettings: (transform: (AppleSettings) -> AppleSettings) -> Unit,
 ) {
@@ -113,7 +125,9 @@ fun HeartRateScreen(
                 if (design.system == DesignSystem.Material) {
                     FilledTonalIconToggleButton(
                         checked = state.hrmState == BuddyState.ACTIVE,
-                        onCheckedChange = { if (it) startHr() else stopHr() },
+                        onCheckedChange = {
+                            if (state.hrmState == BuddyState.INACTIVE) startHr() else stopHr()
+                        },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Uniform)),
@@ -131,7 +145,9 @@ fun HeartRateScreen(
                     }
                 } else {
                     StyledIconButton(
-                        onClick = { if (state.hrmState == BuddyState.INACTIVE) startHr() else stopHr() },
+                        onClick = {
+                            if (state.hrmState == BuddyState.INACTIVE) startHr() else stopHr()
+                        },
                         hazeInput = hazeInput,
                     ) {
                         AnimatedContent(
@@ -157,7 +173,12 @@ fun HeartRateScreen(
         ) {
             Spacer(modifier = Modifier.height(topPadding))
 
-            val healthPermissions = rememberPermissionState(HealthPermission.getWritePermission(HeartRateRecord::class))
+            val healthPermissions = rememberMultiplePermissionsState(
+                listOf(
+                    HealthPermission.getWritePermission(HeartRateRecord::class),
+                    HealthPermission.getWritePermission(ExerciseSessionRecord::class),
+                )
+            )
 
             val defaultSpatialSpecFloat = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
@@ -269,10 +290,10 @@ fun HeartRateScreen(
                 }
             }
 
-            AnimatedVisibility(visible = !healthPermissions.status.isGranted) {
+            AnimatedVisibility(visible = !healthPermissions.allPermissionsGranted) {
                 StyledListItem(
                     contentText = stringResource(R.string.permission_healthconnect),
-                    onClick = { healthPermissions.launchPermissionRequest() },
+                    onClick = { healthPermissions.launchMultiplePermissionRequest() },
                     supportingText = stringResource(R.string.permission_description_healthconnect),
                     leadingContent = {
                         Box(
@@ -297,6 +318,76 @@ fun HeartRateScreen(
                 )
             }
 
+            val exerciseTypes = listOf(
+                ExerciseSessionRecord.EXERCISE_TYPE_RUNNING to stringResource(R.string.workout_running),
+                ExerciseSessionRecord.EXERCISE_TYPE_WALKING to stringResource(R.string.workout_walking),
+                ExerciseSessionRecord.EXERCISE_TYPE_CYCLING to stringResource(R.string.workout_cycling),
+                ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT to stringResource(R.string.workout_other),
+            )
+            val selectedExerciseType = remember {
+                androidx.compose.runtime.mutableIntStateOf(ExerciseSessionRecord.EXERCISE_TYPE_RUNNING)
+            }
+            val exerciseMenuExpanded = remember {
+                androidx.compose.runtime.mutableStateOf(false)
+            }
+            val workoutStartFailed = remember {
+                androidx.compose.runtime.mutableStateOf(false)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(onClick = { exerciseMenuExpanded.value = true }) {
+                    Text(
+                        exerciseTypes.first { it.first == selectedExerciseType.intValue }.second
+                    )
+                }
+                DropdownMenu(
+                    expanded = exerciseMenuExpanded.value,
+                    onDismissRequest = { exerciseMenuExpanded.value = false },
+                ) {
+                    exerciseTypes.forEach { (type, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                selectedExerciseType.intValue = type
+                                exerciseMenuExpanded.value = false
+                            },
+                        )
+                    }
+                }
+                Button(
+                    enabled = activeWorkout?.endTimeMillis == null &&
+                        (activeWorkout != null || healthPermissions.allPermissionsGranted),
+                    onClick = {
+                        if (activeWorkout == null) {
+                            workoutStartFailed.value =
+                                !startWorkout(selectedExerciseType.intValue)
+                        } else if (activeWorkout.endTimeMillis == null) {
+                            stopWorkout()
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            when {
+                                activeWorkout == null -> R.string.start_workout
+                                activeWorkout.endTimeMillis != null -> R.string.saving_workout
+                                else -> R.string.stop_workout
+                            }
+                        )
+                    )
+                }
+            }
+            if (workoutStartFailed.value) {
+                Text(
+                    text = stringResource(R.string.workout_start_requirements),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
             StyledToggle(
                 label = stringResource(R.string.auto_start_heart_rate_monitoring),
                 description = stringResource(R.string.auto_start_heart_rate_monitoring_description),
@@ -304,9 +395,6 @@ fun HeartRateScreen(
                 onCheckedChange = { enabled ->
                     updateSettings {
                         it.copy(autoStartHeartRateMonitoring = enabled)
-                    }
-                    if (enabled && state.hrmState == BuddyState.INACTIVE) {
-                        startHr()
                     }
                 },
             )
@@ -318,9 +406,6 @@ fun HeartRateScreen(
                 onCheckedChange = { enabled ->
                     updateSettings {
                         it.copy(hrmAlertEnabled = enabled)
-                    }
-                    if (enabled && state.hrmState == BuddyState.INACTIVE) {
-                        startHr()
                     }
                 },
             )

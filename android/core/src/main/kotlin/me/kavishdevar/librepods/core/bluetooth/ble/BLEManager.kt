@@ -378,24 +378,22 @@ class BLEManager(
                 device.updateConnectionState(ConnectionState.AVAILABLE)
             }
 
-            if (device.connectionState.value != ConnectionState.CONNECTED) {
-                val leftCharging = batteries.any { it.component == BatteryComponent.LEFT && it.status == BatteryStatus.CHARGING }
-                val rightCharging = batteries.any { it.component == BatteryComponent.RIGHT && it.status == BatteryStatus.CHARGING }
+            val leftCharging = batteries.any { it.component == BatteryComponent.LEFT && it.status == BatteryStatus.CHARGING }
+            val rightCharging = batteries.any { it.component == BatteryComponent.RIGHT && it.status == BatteryStatus.CHARGING }
 
-                device.updateState {
-                    it.copy(
-                        componentState = setOf(
-                            DeviceComponentState(
-                                component = DeviceComponent.LEFT,
-                                status = if (isLeftInEar) ComponentStatus.IN_EAR else if (leftCharging) ComponentStatus.IN_CASE else ComponentStatus.OUT_OF_EAR
-                            ),
-                            DeviceComponentState(
-                                component = DeviceComponent.RIGHT,
-                                status = if (isRightInEar) ComponentStatus.IN_EAR else if (rightCharging) ComponentStatus.IN_CASE else ComponentStatus.OUT_OF_EAR
-                            )
+            device.updateState {
+                it.copy(
+                    componentState = setOf(
+                        DeviceComponentState(
+                            component = DeviceComponent.LEFT,
+                            status = if (isLeftInEar) ComponentStatus.IN_EAR else if (leftCharging) ComponentStatus.IN_CASE else ComponentStatus.OUT_OF_EAR
+                        ),
+                        DeviceComponentState(
+                            component = DeviceComponent.RIGHT,
+                            status = if (isRightInEar) ComponentStatus.IN_EAR else if (rightCharging) ComponentStatus.IN_CASE else ComponentStatus.OUT_OF_EAR
                         )
                     )
-                }
+                )
             }
         } else {
             Log.w(

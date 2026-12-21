@@ -1172,7 +1172,7 @@ class AACPManager(private val device: AppleDevice) {
                         if (payload[17].toInt() != 0) {
                             Log.i(
                                 TAG,
-                                "Skipping payload: ${payload.toHexString()}"
+                                "Heart-rate packet skipped: payload[17]=${payload[17].toInt()} payload=${payload.toHexString()}"
                             )
                             return
                         }
@@ -1189,7 +1189,7 @@ class AACPManager(private val device: AppleDevice) {
 
                         Log.i(
                             TAG,
-                            "hr: $heartRate bpm"
+                            "Valid heart-rate packet received: $heartRate bpm"
                         )
 
                         val heartRateSample = HeartRateSample(
@@ -1206,7 +1206,7 @@ class AACPManager(private val device: AppleDevice) {
                     } else {
                         Log.w(
                             TAG,
-                            "Unexpected payload size for HEARTRATEv2: ${payload.size}, payload: ${payload.toHexString()}"
+                            "Unexpected heart-rate payload size: expected=18 actual=${payload.size} payload=${payload.toHexString()}"
                         )
                     }
                 }

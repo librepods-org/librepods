@@ -139,6 +139,9 @@ class AppleDevice(
     }
 
     override fun connect(): Boolean {
+        _state.update {
+            it.copy(componentState = emptySet())
+        }
         _connectionState.update {
             ConnectionState.CONNECTING
         }
@@ -370,10 +373,22 @@ class AppleDevice(
 
     // AACPManager sets hrmActive true when a valid reading is received
     fun startHr(): Boolean {
+        val version3 = metadata.value.version3
+        val version = version3.firstOrNull()?.digitToIntOrNull()
+        if (version == null) {
+            Log.w(TAG, "Cannot start heart-rate sensing: firmware version3 is not known")
+            return false
+        }
+        val sensorService = if (version >= 9) {
+            SensorServiceType.HEARTRATE_COMMAND
+        } else {
+            SensorServiceType.HEARTRATE
+        }
         val success = aacp.setSensorServiceReportInterval(
-            sensorServiceType = if (metadata.value.version3.ifBlank { "8" }.first().digitToInt() >= 9) SensorServiceType.HEARTRATE_COMMAND else SensorServiceType.HEARTRATE,
+            sensorServiceType = sensorService,
             interval = 1.seconds
         )
+        Log.i(TAG, "Heart-rate report interval request sent=$success service=$sensorService version3=$version3")
         if (success) {
             _state.update {
                 it.copy(
@@ -383,12 +398,31 @@ class AppleDevice(
         }
         return success
     }
-    fun stopHr(): Boolean {
+    fun stopHr(): Boolean = sendHrStop(keepWaitingForRetry = false)
+
+    fun stopHrForRetry(): Boolean = sendHrStop(keepWaitingForRetry = true)
+
+    private fun sendHrStop(keepWaitingForRetry: Boolean): Boolean {
+        val version3 = metadata.value.version3
+        val version = version3.firstOrNull()?.digitToIntOrNull()
+        if (version == null) {
+            Log.w(TAG, "Cannot stop heart-rate sensing: firmware version3 is not known")
+            if (!keepWaitingForRetry) _state.update {
+                it.copy(hrmState = BuddyState.INACTIVE, currentHeartRate = null)
+            }
+            return false
+        }
+        val sensorService = if (version >= 9) {
+            SensorServiceType.HEARTRATE_COMMAND
+        } else {
+            SensorServiceType.HEARTRATE
+        }
         val success = aacp.setSensorServiceReportInterval(
-            sensorServiceType = if (metadata.value.version3.ifBlank { "8" }.first().digitToInt() >= 9) SensorServiceType.HEARTRATE_COMMAND else SensorServiceType.HEARTRATE,
+            sensorServiceType = sensorService,
             interval = Duration.ZERO
         )
-        if (state.value.hrmState != BuddyState.INACTIVE && success) _state.update {
+        Log.i(TAG, "Heart-rate stop request sent=$success service=$sensorService version3=$version3")
+        if (!keepWaitingForRetry && state.value.hrmState != BuddyState.INACTIVE) _state.update {
             it.copy(
                 hrmState = BuddyState.INACTIVE,
                 currentHeartRate = null

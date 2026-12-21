@@ -32,8 +32,6 @@ import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import androidx.health.connect.client.permission.HealthPermission
-import androidx.health.connect.client.records.HeartRateRecord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +39,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -71,6 +73,7 @@ import me.kavishdevar.librepods.core.devices.hasSameState
 import me.kavishdevar.librepods.core.utils.redactMac
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
+import me.kavishdevar.librepods.health.HeartRateHealthConnectManager
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
@@ -78,9 +81,7 @@ import me.kavishdevar.librepods.presentation.overlays.ProximityCardWindow
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.utils.MediaController
 import me.kavishdevar.librepods.utils.calculateLevel
-import java.time.ZoneOffset
 import kotlin.collections.getOrNull
-import kotlin.time.Duration
 import kotlin.time.toJavaInstant
 
 private const val TAG = "LibrePodsService"
@@ -97,6 +98,8 @@ class LibrePodsService: Service() {
     val devices = _devices.asStateFlow()
 
     private val serviceCoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val heartRateRetryJobs = mutableMapOf<MacAddress, Job>()
+    private val autoStartedHeartRateDevices = mutableSetOf<MacAddress>()
 
     val irkMap = mutableMapOf<MacAddress, ByteArray>()
     val encKeyMap = mutableMapOf<MacAddress, ByteArray>()
@@ -115,10 +118,6 @@ class LibrePodsService: Service() {
 
     private val widgetConfigRepository by lazy {
         (application as LibrePodsApplication).widgetConfigRepository
-    }
-
-    private val heartRateRepository by lazy {
-        (application as LibrePodsApplication).heartRateRepository
     }
 
 
@@ -142,8 +141,8 @@ class LibrePodsService: Service() {
         (application as LibrePodsApplication).recordingRepository
     }
 
-    private val healthConnectClient by lazy {
-        (application as LibrePodsApplication).healthConnectClient
+    private val heartRateHealthConnectManager: HeartRateHealthConnectManager by lazy {
+        (application as LibrePodsApplication).heartRateHealthConnectManager
     }
 
     private val islandWindow: IslandWindow by lazy {
@@ -366,7 +365,6 @@ class LibrePodsService: Service() {
                     Log.w(TAG, "Could not connect device ${device.macAddress.toRedactedString()}")
                     return@launch
                 }
-                startHeartRateMonitoringIfEnabled(device)
             }
 
             else -> device.connect()
@@ -383,6 +381,14 @@ class LibrePodsService: Service() {
     private fun onDeviceDisconnected(mac: MacAddress) {
         Log.i(TAG, "Device disconnected: $mac")
         val device = devices.value[mac]?: return
+        heartRateRetryJobs.remove(mac)?.cancel()
+        autoStartedHeartRateDevices.remove(mac)
+        if (device is AppleDevice) {
+            device.stopHr()
+            serviceCoroutineScope.launch {
+                heartRateHealthConnectManager.stopWorkout(mac.value)
+            }
+        }
         device.disconnect()
         updateDeviceNotification(device = device)
     }
@@ -526,8 +532,9 @@ class LibrePodsService: Service() {
                     )
                 }
 
-                startHeartRateMonitoringIfEnabled(device)
                 observeAppleState(device)
+                observeAppleHeartRate(device)
+                observeAutoStartHeartRateMonitoring(device)
                 observeAppleSettings(device)
                 observeAppleMetadata(device)
                 observeAppleMicrophoneFrames(device)
@@ -539,16 +546,110 @@ class LibrePodsService: Service() {
         return device
     }
 
-    private fun startHeartRateMonitoringIfEnabled(device: AppleDevice) {
-        if (device.connectionState.value != ConnectionState.CONNECTED) return
+    private fun observeAutoStartHeartRateMonitoring(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            combine(
+                device.connectionState,
+                device.metadata,
+                device.state,
+                device.settings,
+            ) { connectionState, metadata, state, settings ->
+                connectionState == ConnectionState.CONNECTED &&
+                    metadata.version3.isNotBlank() &&
+                    state.componentState.any { it.status == ComponentStatus.IN_EAR } &&
+                    (settings.autoStartHeartRateMonitoring || settings.hrmAlertEnabled)
+            }.distinctUntilChanged().collectLatest { ready ->
+                val address = device.macAddress
+                if (!ready) {
+                    if (autoStartedHeartRateDevices.remove(address) &&
+                        device.state.value.hrmState != BuddyState.INACTIVE
+                    ) {
+                        device.stopHr()
+                    }
+                    return@collectLatest
+                }
 
-        val settings = device.settings.value
-        if (
-            (settings.autoStartHeartRateMonitoring || settings.hrmAlertEnabled) &&
-            device.state.value.hrmState == BuddyState.INACTIVE
-        ) {
-            if (!device.startHr()) {
-                Log.w(TAG, "Could not start heart-rate monitoring for ${device.macAddress.toRedactedString()}")
+                if (device.state.value.hrmState == BuddyState.INACTIVE) {
+                    autoStartedHeartRateDevices += address
+                    if (!device.startHr()) {
+                        autoStartedHeartRateDevices.remove(address)
+                        Log.w(TAG, "Could not start heart-rate monitoring for ${address.toRedactedString()}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeAppleHeartRate(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            device.state.map { it.currentHeartRate }.distinctUntilChanged().collect { sample ->
+                if (sample != null) {
+                    val settings = device.settings.value
+                    processHeartRateSample(
+                        device = device,
+                        heartRateSample = sample,
+                        alertThreshold = settings.hrmAlertThreshold,
+                    )
+                }
+            }
+        }
+
+        serviceCoroutineScope.launch {
+            var previousConnectionState = device.connectionState.value
+            var previousEarState = device.state.value.componentState.any {
+                it.status == ComponentStatus.IN_EAR
+            }
+            device.connectionState.combine(device.state) { connectionState, state ->
+                connectionState to state
+            }.collect { (connectionState, state) ->
+                val hasBudInEar = state.componentState.any { it.status == ComponentStatus.IN_EAR }
+                if (connectionState != ConnectionState.CONNECTED || !hasBudInEar) {
+                    heartRateRetryJobs.remove(device.macAddress)?.cancel()
+                    if (device.state.value.hrmState != BuddyState.INACTIVE) {
+                        device.stopHr()
+                    }
+                } else if (state.hrmState == BuddyState.WAITING &&
+                    heartRateRetryJobs[device.macAddress]?.isActive != true
+                ) {
+                    val retryJob = serviceCoroutineScope.launch {
+                        HeartRateRetryRunner().run(
+                            isWaiting = { device.state.value.hrmState == BuddyState.WAITING },
+                            isActive = { device.state.value.hrmState == BuddyState.ACTIVE },
+                            start = {
+                                val sent = device.startHr()
+                                if (!sent) Log.w(TAG, "Heart-rate retry packet was not sent")
+                                sent
+                            },
+                            stop = {
+                                val sent = device.stopHrForRetry()
+                                if (!sent) Log.w(TAG, "Heart-rate stop packet before retry was not sent")
+                                sent
+                            },
+                            onTimeout = {
+                                Log.e(TAG, "No heart-rate packet received after 3 retries for ${device.macAddress.toRedactedString()}; setting INACTIVE")
+                                device.stopHr()
+                            },
+                            startInitially = false,
+                        )
+                    }
+                    heartRateRetryJobs[device.macAddress] = retryJob
+                    retryJob.invokeOnCompletion {
+                        if (heartRateRetryJobs[device.macAddress] === retryJob) {
+                            heartRateRetryJobs.remove(device.macAddress)
+                        }
+                    }
+                } else if (state.hrmState != BuddyState.WAITING) {
+                    heartRateRetryJobs.remove(device.macAddress)?.cancel()
+                }
+                if (previousConnectionState != connectionState || previousEarState != hasBudInEar) {
+                    if (connectionState != ConnectionState.CONNECTED || !hasBudInEar) {
+                        serviceCoroutineScope.launch {
+                            heartRateHealthConnectManager.flushAll()
+                        }
+                    }
+                }
+                previousConnectionState = connectionState
+                previousEarState = hasBudInEar
             }
         }
     }
@@ -827,25 +928,6 @@ class LibrePodsService: Service() {
                             6, 7, 8, 9 -> {
                                 MediaController.stopSpeaking()
                             }
-                        }
-                    }
-
-                    state.currentHeartRate?.timestamp != previousState.currentHeartRate?.timestamp -> {
-                        state.currentHeartRate?.let { heartRateSample ->
-                            Log.i(
-                                TAG,
-                                "current heart rate changed from device ${device.macAddress.toRedactedString()}"
-                            )
-                            Log.d(
-                                TAG,
-                                "current heart rate: ${heartRateSample.bpm} bpm, timestamp: ${heartRateSample.timestamp.toJavaInstant()}. processing."
-                            )
-
-                            processHeartRateSample(
-                                heartRateSample = heartRateSample,
-                                interval = state.heartRateInterval,
-                                alertThreshold = deviceSettings.hrmAlertThreshold
-                            )
                         }
                     }
 
@@ -1357,11 +1439,17 @@ class LibrePodsService: Service() {
         }
     }
 
-    private fun processHeartRateSample(heartRateSample: HeartRateSample, interval: Duration, alertThreshold: Int) {
-        CoroutineScope(Dispatchers.IO).launch {
-            Log.d(TAG, "inserting to local db")
-            heartRateRepository.insert(heartRateSample)
-        }
+    private fun processHeartRateSample(
+        device: AppleDevice,
+        heartRateSample: HeartRateSample,
+        alertThreshold: Int,
+    ) {
+        Log.i(TAG, "Heart-rate reading received from ${device.macAddress.toRedactedString()}")
+        Log.d(
+            TAG,
+            "current heart rate: ${heartRateSample.bpm} bpm, timestamp: ${heartRateSample.timestamp.toJavaInstant()}. processing.",
+        )
+        heartRateHealthConnectManager.onHeartRateSample(device.macAddress.value, heartRateSample)
 
         CoroutineScope(Dispatchers.Default).launch {
             val notificationManager = getSystemService(NotificationManager::class.java)
@@ -1388,42 +1476,6 @@ class LibrePodsService: Service() {
             }
         }
 
-        serviceCoroutineScope.launch {
-            val client = healthConnectClient
-            if (client == null) {
-                Log.w(TAG, "Health Connect client not available")
-                return@launch
-            }
-            if (checkSelfPermission(HealthPermission.getWritePermission(HeartRateRecord::class)) != PackageManager.PERMISSION_GRANTED) {
-                return@launch
-            }
-
-            val sampleTime = heartRateSample.timestamp.toJavaInstant()
-            val zoneOffset = ZoneOffset.systemDefault().rules.getOffset(sampleTime)
-            val heartRateRecord = HeartRateRecord(
-                startTime = (heartRateSample.timestamp - interval).toJavaInstant(),
-                endTime = sampleTime,
-                startZoneOffset = zoneOffset,
-                endZoneOffset = zoneOffset,
-                samples = listOf(
-                    HeartRateRecord.Sample(
-                        time = sampleTime,
-                        beatsPerMinute = heartRateSample.bpm.toLong()
-                    )
-                ),
-                metadata = androidx.health.connect.client.records.metadata.Metadata.autoRecorded(
-                    device = androidx.health.connect.client.records.metadata.Device(
-                        type = androidx.health.connect.client.records.metadata.Device.TYPE_HEARABLE
-                    )
-                )
-            )
-
-            try {
-                client.insertRecords(listOf(heartRateRecord))
-            } catch (e: Exception) {
-                Log.e(TAG, "Error inserting heart rate record", e)
-            }
-        }
     }
 
     // TODO: Shizuku

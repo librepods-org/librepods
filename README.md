@@ -79,7 +79,7 @@ Spatializing stereo sound is beyond this project's scope and will never be avail
 ## Heart Rate Monitoring (supported AirPods models)
 The Android rewrite can read heart-rate measurements from supported AirPods models. Enable **Start monitoring when connected** in the device's Heart Rate settings to start sensing automatically; this uses more battery.
 
-When Health Connect write permission is granted, LibrePods saves timestamped heart-rate readings as hearable-device measurements. Allow Google Fit to read LibrePods heart-rate data in Health Connect so compatible workouts can use readings recorded during exercise. LibrePods does not create workout sessions.
+When Health Connect write permissions are granted, LibrePods batches timestamped heart-rate readings and can create an actively recorded workout session from the Heart Rate screen. Choose an activity type, start the workout to begin heart-rate sensing, then stop it to save the session. Allow Google Fit to read LibrePods heart-rate data in Health Connect so compatible workouts can use those readings.
 
 ## High quality two-way audio
 On iOS/iPadOS, you can continue using A2DP while AirPods send the audio stream from its microphone over AACP. 

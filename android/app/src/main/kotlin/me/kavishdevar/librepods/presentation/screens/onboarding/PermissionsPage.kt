@@ -41,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -66,8 +67,11 @@ fun PermissionsPage(
     val context = LocalContext.current
     val canDrawOverlays = remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
-    val healthPermissions = rememberPermissionState(
-        HealthPermission.getWritePermission(HeartRateRecord::class)
+    val healthPermissions = rememberMultiplePermissionsState(
+        listOf(
+            HealthPermission.getWritePermission(HeartRateRecord::class),
+            HealthPermission.getWritePermission(ExerciseSessionRecord::class),
+        )
     ) {
         if (grantingAll) {
             if (!canDrawOverlays.value) {
@@ -87,7 +91,7 @@ fun PermissionsPage(
         )
     ) {
         if (grantingAll) {
-            if (!healthPermissions.status.isGranted) healthPermissions.launchPermissionRequest()
+            if (!healthPermissions.allPermissionsGranted) healthPermissions.launchMultiplePermissionRequest()
             else if (!canDrawOverlays.value) canDrawOverlays.value = Settings.canDrawOverlays(context)
         }
     }
@@ -96,7 +100,7 @@ fun PermissionsPage(
     val notificationPermissionState = rememberPermissionState("android.permission.POST_NOTIFICATIONS") {
         if (grantingAll) {
             if (!phonePermissionState.allPermissionsGranted) phonePermissionState.launchMultiplePermissionRequest()
-            else if (!healthPermissions.status.isGranted) healthPermissions.launchPermissionRequest()
+            else if (!healthPermissions.allPermissionsGranted) healthPermissions.launchMultiplePermissionRequest()
             else if (!canDrawOverlays.value) canDrawOverlays.value = Settings.canDrawOverlays(context)
         }
     }
@@ -113,7 +117,7 @@ fun PermissionsPage(
         if (grantingAll) {
             if (!notificationPermissionState.status.isGranted) notificationPermissionState.launchPermissionRequest()
             else if (!phonePermissionState.allPermissionsGranted) phonePermissionState.launchMultiplePermissionRequest()
-            else if (!healthPermissions.status.isGranted) healthPermissions.launchPermissionRequest()
+            else if (!healthPermissions.allPermissionsGranted) healthPermissions.launchMultiplePermissionRequest()
             else if (!canDrawOverlays.value) canDrawOverlays.value = Settings.canDrawOverlays(context)
         }
     }
@@ -267,15 +271,15 @@ fun PermissionsPage(
                 )
             }
 
-            val animatedHealthConnectIconColor by animateColorAsState(if (healthPermissions.status.isGranted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-            val animatedHealthConnectContainerColor by animateColorAsState(if (healthPermissions.status.isGranted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+            val animatedHealthConnectIconColor by animateColorAsState(if (healthPermissions.allPermissionsGranted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+            val animatedHealthConnectContainerColor by animateColorAsState(if (healthPermissions.allPermissionsGranted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
 
             StyledListItem(
                 contentText = stringResource(R.string.permission_healthconnect),
-                onClick = if (!healthPermissions.status.isGranted) {
+                onClick = if (!healthPermissions.allPermissionsGranted) {
                     {
                         grantingAll = false
-                        healthPermissions.launchPermissionRequest()
+                        healthPermissions.launchMultiplePermissionRequest()
                     }
                 } else null,
                 supportingText = stringResource(R.string.permission_description_healthconnect),

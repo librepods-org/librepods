@@ -39,6 +39,7 @@ import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
+import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.repository.AppDataRepository
@@ -71,6 +72,9 @@ class AppleViewModel(
     private val heartRateRepository: HeartRateRepository
 ) : ViewModel(), DeviceViewModel {
     val billingManager = BillingManager
+    private val heartRateHealthConnectManager =
+        (device.context.applicationContext as LibrePodsApplication).heartRateHealthConnectManager
+    val activeWorkout = heartRateHealthConnectManager.activeWorkout
 
     val events = device.events
 
@@ -194,6 +198,16 @@ class AppleViewModel(
 
     fun startHr() = device.startHr()
     fun stopHr() = device.stopHr()
+    fun startWorkout(activityType: Int): Boolean =
+        heartRateHealthConnectManager.startWorkout(device, activityType)
+
+    fun stopWorkout() {
+        device.stopHr()
+        viewModelScope.launch {
+            heartRateHealthConnectManager.stopWorkout(device.macAddress.value)
+        }
+    }
+
     fun setHrRange(range: ClosedRange<Long>) {
         _heartRateRange.value = range
     }

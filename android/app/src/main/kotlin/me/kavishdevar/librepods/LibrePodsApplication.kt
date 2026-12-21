@@ -18,6 +18,7 @@ import me.kavishdevar.librepods.billing.BillingManager
 import me.kavishdevar.librepods.billing.BillingProviderFactory
 import me.kavishdevar.librepods.core.utils.GestureFeedback
 import me.kavishdevar.librepods.database.LibrePodsDatabase
+import me.kavishdevar.librepods.health.HeartRateHealthConnectManager
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.ProximityCardWindow
 import me.kavishdevar.librepods.repository.AppDataRepository
@@ -47,6 +48,14 @@ class LibrePodsApplication: Application(), XposedServiceHelper.OnServiceListener
         } else {
             null
         }
+    }
+
+    val heartRateHealthConnectManager by lazy {
+        HeartRateHealthConnectManager(
+            context = applicationContext,
+            healthConnectClient = healthConnectClient,
+            heartRateRepository = heartRateRepository,
+        )
     }
 
     lateinit var islandWindow: IslandWindow
