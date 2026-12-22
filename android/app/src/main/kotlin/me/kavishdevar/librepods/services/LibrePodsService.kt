@@ -340,6 +340,7 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        me.kavishdevar.librepods.presentation.screens.apple.LiveRelay.stop()
         unregisterBluetoothReceivers()
         bleManager.stop()
         serviceCoroutineScope.cancel("Service stopped")

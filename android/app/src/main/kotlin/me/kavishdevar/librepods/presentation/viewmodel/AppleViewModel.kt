@@ -192,6 +192,7 @@ class AppleViewModel(
     fun setPostureAlertEnabled(enabled: Boolean) = device.setPostureAlertEnabled(enabled)
     fun setPostureAlertThreshold(threshold: Int) = device.setPostureAlertThreshold(threshold)
 
+    internal val relayDevice get() = device
     fun startHr() = device.startHr()
     fun stopHr() = device.stopHr()
     fun setHrRange(range: ClosedRange<Long>) {

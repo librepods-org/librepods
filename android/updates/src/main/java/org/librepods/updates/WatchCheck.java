@@ -30,7 +30,7 @@ final class WatchCheck {
                     return ReleasePolicy.status(Packages.installed(c),data.getLong(),data.getLong());
                 } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) {}
             }
-            return "Watch connected but no app reply. Open LibrePods HR Test on the watch and retry.";
+            return "Watch connected but no app reply. Open LibrePods Relay on the watch and retry.";
         } catch (Exception ex) {
             return "Watch check unavailable. Check Google Play services and retry.";
         }

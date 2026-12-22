@@ -1,0 +1,31 @@
+package org.librepods.updates;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+import static org.librepods.updates.RelayPacket.*;
+
+public class RelayPacketTest {
+    @Test public void exactBpmOnWire() {
+        for(int bpm=1;bpm<=255;bpm++) {
+            RelayPacket p = decode(new RelayPacket(SAMPLE,22,12345,bpm,true).encode());
+            assertEquals(22,p.session);
+            assertTrue(p.rename);
+            assertEquals(12345,p.time);
+            assertArrayEquals(new byte[]{0,(byte)bpm},p.measurement());
+        }
+    }
+    @Test public void rejectReplayWrongSessionAndStale() {
+        RelayPacket p = new RelayPacket(SAMPLE,42,8000,132,false);
+        assertTrue(p.validSample(42,7999,8200));
+        assertFalse(p.validSample(41,0,8200));
+        assertFalse(p.validSample(42,8000,8200));
+        assertFalse(p.validSample(42,9000,8200));
+        assertFalse(p.validSample(42,0,13001));
+        assertFalse(p.validSample(42,0,4999));
+    }
+    @Test(expected=IllegalArgumentException.class) public void malformed() { decode(new byte[17]); }
+    @Test(expected=IllegalArgumentException.class) public void zero() { new RelayPacket(SAMPLE,1,5,0,false); }
+    @Test(expected=IllegalStateException.class) public void noSyntheticBpm() {
+        new RelayPacket(PING,1,123,0,false).measurement();
+    }
+}

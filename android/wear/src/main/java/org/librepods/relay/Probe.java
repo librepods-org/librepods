@@ -5,12 +5,16 @@ import android.bluetooth.*;
 import android.bluetooth.le.*;
 import android.content.Intent;
 import android.os.*;
+import org.librepods.updates.RelayPacket;
 import java.util.*;
 import static android.bluetooth.BluetoothGatt.*;
 
 public class Probe extends Service {
     static boolean active;
-    static String status = "80 / 120 BPM";
+    static String status = "Start from your phone";
+    BluetoothAdapter adapter;
+    boolean advertisingNow;
+    int bpm;
     static UUID uuid(String id) {
         return UUID.fromString("0000" + id + "-0000-1000-8000-00805f9b34fb");
     }
@@ -32,20 +36,26 @@ public class Probe extends Service {
 
     public int onStartCommand(Intent intent, int flags, int id) {
         if (active) return START_NOT_STICKY;
+        if (!LiveListener.pending()) { stopSelf(); return START_NOT_STICKY; }
+        LiveListener.service = this;
+        LiveListener.starting = false;
         active = running = true;
         status = "Starting…";
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel("probe", "Simulated HR", NotificationManager.IMPORTANCE_LOW));
-            startForeground(1, new Notification.Builder(this, "probe")
+                new NotificationChannel("live", "AirPods heart rate", NotificationManager.IMPORTANCE_LOW));
+            startForeground(1, new Notification.Builder(this, "live")
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("Simulated HR test")
+                .setContentTitle("AirPods Pro 3 • Live relay")
                 .setContentText("Tap to view or stop")
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Main.class),
                     PendingIntent.FLAG_IMMUTABLE)).setOngoing(true).build());
             BluetoothManager manager = getSystemService(BluetoothManager.class);
-            advertiser = manager.getAdapter().getBluetoothLeAdvertiser();
+            adapter = manager.getAdapter();
+            advertiser = adapter.getBluetoothLeAdvertiser();
             if (advertiser == null) throw new IllegalStateException("Bluetooth unavailable");
+            if (LiveListener.rename) BluetoothName.request(this,adapter);
+            else BluetoothName.restore(this,adapter);
             server = manager.openGattServer(this, callbacks);
             hr.addDescriptor(cccd);
             BluetoothGattService service = new BluetoothGattService(uuid("180d"),
@@ -55,12 +65,13 @@ public class Probe extends Service {
                 fail("GATT unavailable");
                 return START_NOT_STICKY;
             }
-            // Short, bounded lock for the screen-off diagnostic only.
+            // Renew only during an active session. OS timeout limits an abandoned lock.
             lock = getSystemService(PowerManager.class).newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK, "LibrePods:Probe");
-            lock.acquire(305000);
+            lock.setReferenceCounted(false);
+            lock.acquire(75000);
             start = SystemClock.elapsedRealtime();
-            handler.postDelayed(() -> fail("Test finished"), 300000);
+            tick();
         } catch (RuntimeException ex) {
             fail(ex instanceof IllegalStateException ? "Check Bluetooth" : ex.getClass().getSimpleName());
         }
@@ -83,17 +94,14 @@ public class Probe extends Service {
 
     final AdvertiseCallback advertising = new AdvertiseCallback() {
         public void onStartFailure(int code) { post(() -> fail("BLE error " + code)); }
-        public void onStartSuccess(AdvertiseSettings settings) { post(Probe.this::tick); }
+        public void onStartSuccess(AdvertiseSettings settings) { post(() -> advertisingNow = true); }
     };
 
     final BluetoothGattServerCallback callbacks = new BluetoothGattServerCallback() {
         public void onServiceAdded(int result, BluetoothGattService service) {
             post(() -> {
                 if (result != GATT_SUCCESS) { fail("GATT error " + result); return; }
-                advertiser.startAdvertising(new AdvertiseSettings.Builder().setConnectable(true)
-                    .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED).build(),
-                    new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(uuid("180d"))).build(),
-                    advertising);
+                advertise(0);
             });
         }
         public void onConnectionStateChange(BluetoothDevice device, int result, int state) {
@@ -130,25 +138,62 @@ public class Probe extends Service {
         }
     };
 
-    void tick() {
-        long elapsed = SystemClock.elapsedRealtime() - start;
-        if (elapsed >= 300000) { fail("Test finished"); return; }
-        byte[] sample = Signal.measurement(elapsed);
+    void advertise(int attempt) {
+        boolean named = LiveListener.rename && BluetoothName.LABEL.equals(adapter.getName());
+        if (LiveListener.rename && !named && attempt < 6) {
+            handler.postDelayed(() -> post(() -> advertise(attempt + 1)),250);
+            return;
+        }
+        advertiser.startAdvertising(new AdvertiseSettings.Builder().setConnectable(true)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED).build(),
+            new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(uuid("180d"))).build(),
+            named ? new AdvertiseData.Builder().setIncludeDeviceName(true).build() : null,
+            advertising);
+    }
+
+    void forward(RelayPacket packet) {
+        if (!running) return;
+        bpm = packet.bpm;
         for (BluetoothDevice device : clients)
-            server.notifyCharacteristicChanged(device, hr, false, sample);
-        status = (sample[1] & 255) + " BPM • " + (300 - elapsed / 1000) + "s\n"
-            + (clients.isEmpty() ? (subscribed ? "Lost subscriber" : "Waiting for app") : "Sent " + sent);
-        handler.postDelayed(() -> post(this::tick), 1000);
+            server.notifyCharacteristicChanged(device,hr,false,packet.measurement());
+        status = describe();
+    }
+
+    String describe() {
+        if (!running) return "END " + status;
+        if (!advertisingNow) return "Starting Bluetooth…";
+        String reading = bpm == 0 || SystemClock.elapsedRealtime()-LiveListener.lastReading > 5000
+            ? "Waiting for AirPods" : bpm + " BPM";
+        String label = LiveListener.rename && !BluetoothName.LABEL.equals(adapter.getName())
+            ? "\nUsing watch name" : "";
+        return reading + "\n" + (clients.isEmpty() ? (subscribed ? "Waiting to reconnect" : "Waiting for app")
+            : "Subscribed • sent " + sent) + label;
+    }
+
+    long renewAt;
+    void tick() {
+        long now = SystemClock.elapsedRealtime();
+        if (!LiveListener.pending()) { fail("Phone disconnected"); return; }
+        if (now - LiveListener.lastReading >= RelayPacket.SENSOR_TIMEOUT) { fail("No recent BPM"); return; }
+        if (now - start >= 4*3600000L) { fail("Session limit"); return; }
+        if (now >= renewAt) {
+            if (renewAt != 0) lock.acquire(75000);
+            renewAt = now + 45000;
+        }
+        status = describe();
+        handler.postDelayed(() -> post(this::tick),1000);
     }
 
     public void onDestroy() {
+        LiveListener.service = null;
+        LiveListener.clear();
         if (running) status = "Stopped";
         if (start > 0) {
             String summary = !subscribed ? "No app subscribed" :
                 (sent == 0 ? "Subscribed • none sent" : "Sent " + sent + " notifications");
             getSharedPreferences("probe",MODE_PRIVATE).edit().putString("last",summary).apply();
-            if (status.equals("Stopped") || status.equals("Test finished"))
-                status = "Last test\n" + summary;
+            if (status.equals("Stopped"))
+                status = "Last relay\n" + summary;
         }
         active = running = false;
         handler.removeCallbacksAndMessages(null);
@@ -157,6 +202,7 @@ public class Probe extends Service {
         try { if (server != null) server.close(); }
         catch (SecurityException ignored) {}
         if (lock != null && lock.isHeld()) lock.release();
+        BluetoothName.restore(this,adapter);
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

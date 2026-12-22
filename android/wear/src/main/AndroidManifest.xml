@@ -6,10 +6,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
-    <application android:label="LibrePods HR Test" android:allowBackup="false"
+    <application android:label="LibrePods Relay" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
-        <service android:name="org.librepods.updates.WatchDelivery" android:exported="true">
+        <service android:name=".LiveListener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED"/>
+                <data android:scheme="wear" android:host="*" android:path="/relay/live/v1"/>
+            </intent-filter>
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED"/>
                 <data android:scheme="wear" android:host="*" android:path="/relay/status"/>

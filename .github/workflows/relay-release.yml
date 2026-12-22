@@ -79,4 +79,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=relay-$((1000 + GITHUB_RUN_NUMBER))
-          gh release create "$tag" phone.apk watch.apk checksums.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LibrePods $tag" --prerelease --notes "Watch is a simulated sensor. Confirm each installation."
+          gh release create "$tag" phone.apk watch.apk checksums.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LibrePods $tag" --prerelease --notes "Live AirPods Pro 3 heart rate. Update both apps, then open the AirPods Heart Rate screen on your phone and tap Start relay. If requested, open LibrePods Relay on your watch and tap Start relay. The Bluetooth name option temporarily renames the watch. Nearby Bluetooth clients may receive BPM while sharing."

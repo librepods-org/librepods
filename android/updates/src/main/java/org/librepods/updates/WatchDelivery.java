@@ -6,7 +6,7 @@ import com.google.android.gms.wearable.*;
 import java.io.*;
 import java.util.concurrent.TimeUnit;
 
-public final class WatchDelivery extends WearableListenerService {
+public class WatchDelivery extends WearableListenerService {
     @Override public com.google.android.gms.tasks.Task<byte[]> onRequest(String nodeId, String path, byte[] request) {
         if (!WatchCheck.PATH.equals(path)) return null;
         return Tasks.forResult(WatchCheck.reply(this));

@@ -78,7 +78,8 @@ fun HeartRateRoute(
         uiState = uiState,
         navigateBack = navigateBack,
         startHr = viewModel::startHr,
-        stopHr = viewModel::stopHr,
+        stopHr = { LiveRelay.stop(); viewModel.stopHr() },
+        relay = { RelayControl(viewModel.relayDevice) },
         setHrRange = viewModel::setHrRange,
         updateSettings = viewModel::updateSettings
     )
@@ -92,6 +93,7 @@ fun HeartRateScreen(
     stopHr: () -> Unit,
     setHrRange: (ClosedRange<Long>) -> Unit,
     updateSettings: (transform: (AppleSettings) -> AppleSettings) -> Unit,
+    relay: @Composable () -> Unit = {},
 ) {
     val design = LocalDesign.current
 
@@ -156,6 +158,7 @@ fun HeartRateScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(topPadding))
+            relay()
 
             val healthPermissions = rememberPermissionState(HealthPermission.getWritePermission(HeartRateRecord::class))
 

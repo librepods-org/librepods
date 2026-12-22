@@ -13,7 +13,10 @@ public class Main extends Activity {
     final Runnable render = new Runnable() {
         public void run() {
             status.setText(Probe.status);
-            toggle.setText(Probe.active ? "Stop test" : "Start 5 min");
+            toggle.setText(Probe.active ? "Stop relay" : !allowed() ? "Allow Bluetooth" :
+                LiveListener.pending() ? "Start relay" : "Use phone");
+            toggle.setEnabled(Probe.active || !allowed() || LiveListener.pending());
+            if (!Probe.active && LiveListener.pending()) status.setText("Phone ready");
             status.postDelayed(this, 500);
         }
     };
@@ -21,8 +24,8 @@ public class Main extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         String last = getSharedPreferences("probe",MODE_PRIVATE).getString("last",null);
-        if (last != null && !Probe.active && Probe.status.equals("80 / 120 BPM"))
-            Probe.status = "Last test\n" + last;
+        if (last != null && !Probe.active && Probe.status.equals("Start from your phone"))
+            Probe.status = "Last session\n" + last;
         ScrollView scroller = new ScrollView(this);
         scroller.setFillViewport(true);
         LinearLayout box = new LinearLayout(this);
@@ -31,7 +34,7 @@ public class Main extends Activity {
         int pad = getResources().getDisplayMetrics().widthPixels / 8;
         box.setPadding(pad,pad/2,pad,pad/2);
         TextView title = new TextView(this);
-        title.setText("SIMULATED HR");
+        title.setText("AirPods Pro 3");
         title.setTextColor(0xffffb960);
         title.setTextSize(14);
         box.addView(title);
@@ -42,8 +45,8 @@ public class Main extends Activity {
         box.addView(status);
         toggle = new Button(this);
         toggle.setOnClickListener(v -> {
-            if (Probe.active) stopService(new Intent(this, Probe.class));
-            else if (allowed()) startTest();
+            if (Probe.active) LiveListener.stop(this);
+            else if (allowed()) LiveListener.launch(this);
             else requestPermissions(permissions, 1);
         });
         box.addView(toggle);
@@ -60,14 +63,16 @@ public class Main extends Activity {
         for (String p : permissions) if (checkSelfPermission(p) != 0) return false;
         return true;
     }
-    void startTest() {
-        startForegroundService(new Intent(this, Probe.class));
-    }
     public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
-        if (allowed()) startTest();
+        if (allowed()) LiveListener.launch(this);
         else Probe.status = "Nearby devices\nrequired";
     }
-    protected void onResume() { super.onResume(); render.run(); }
+    protected void onResume() {
+        super.onResume();
+        if (allowed() && !Probe.active && !LiveListener.pending())
+            BluetoothName.restore(this,getSystemService(android.bluetooth.BluetoothManager.class).getAdapter());
+        render.run();
+    }
     protected void onPause() { status.removeCallbacks(render); super.onPause(); }
 }

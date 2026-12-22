@@ -34,8 +34,8 @@ secrets the workflow only builds unsigned artifacts. Use Releases for installs.
 The published version code is 1000 plus the workflow run number. Keep it increasing
 when renaming workflows. Never distribute a debug-signed job artifact as an update.
 
-The Wear app currently generates test values only. This updater transfers APKs,
-not heart-rate samples. For a two-version test, install an older signed pair,
+Live heart-rate samples use a separate request path from APK transfers.
+For a two-version test, install an older signed pair,
 publish a newer pair, confirm transfer and install on both devices, then
 verify that checking again offers no reinstall. Repeat with Wi-Fi disabled,
 the watch disconnected, and a package signed with a different key.
