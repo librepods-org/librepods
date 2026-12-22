@@ -14,13 +14,24 @@ jobs:
     if: github.repository == 'MenachemErps/librepods' && github.ref == 'refs/heads/feature/wear-heart-rate-relay'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install the approved Android build components
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '13114758'
+          accept-android-sdk-licenses: false
+          packages: ''
+      - name: Install NDK and CMake for the phone
+        run: |
+          set +o pipefail
+          yes | sdkmanager --channel=1 "ndk;30.0.14904198" "cmake;3.22.1"
+          test -f "$ANDROID_HOME/ndk/30.0.14904198/source.properties"
       - name: Build companion pair
         working-directory: android
         run: |
