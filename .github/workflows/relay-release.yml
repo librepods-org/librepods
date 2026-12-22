@@ -1,0 +1,71 @@
+name: Relay releases
+on:
+  push:
+    branches: [feature/wear-heart-rate-relay]
+    paths: ['android/**', '.github/workflows/relay-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: relay-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'MenachemErps/librepods' && github.ref == 'refs/heads/feature/wear-heart-rate-relay'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build companion pair
+        working-directory: android
+        run: |
+          bash gradlew --no-configuration-cache --max-workers=2 -PrelayCode=$((1000 + GITHUB_RUN_NUMBER)) :wear:testDebugUnitTest :updates:testDebugUnitTest :wear:assembleRelease :app:assembleFossRelease
+          mkdir pair
+          cp app/build/outputs/apk/foss/release/*.apk pair/phone.apk
+          cp wear/build/outputs/apk/release/*.apk pair/watch.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pair
+          path: android/pair/
+          retention-days: 3
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pair
+      - name: Sign both or publish neither
+        id: signing
+        env:
+          KEY: ${{ secrets.RELAY_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.RELAY_STORE_PASSWORD }}
+        run: |
+          set -eu
+          if [[ -z "$KEY" || -z "$PASS" ]]; then
+            echo "::warning::No release published. Configure both signing secrets."
+            exit 0
+          fi
+          trap 'rm -f "$RUNNER_TEMP/relay.p12"' EXIT
+          printf %s "$KEY" | base64 -d > "$RUNNER_TEMP/relay.p12"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          for apk in phone.apk watch.apk; do
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/relay.p12" --ks-pass env:PASS --ks-key-alias relay "$apk"
+            "$tools/apksigner" verify "$apk"
+          done
+          jq -n --arg p "$(sha256sum phone.apk | cut -d' ' -f1)" --arg w "$(sha256sum watch.apk | cut -d' ' -f1)" '{"phone.apk":$p,"watch.apk":$w}' > checksums.json
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+      - name: Publish signed pair
+        if: steps.signing.outputs.ready == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=relay-$((1000 + GITHUB_RUN_NUMBER))
+          gh release create "$tag" phone.apk watch.apk checksums.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LibrePods $tag" --prerelease --notes "Watch is a simulated sensor. Confirm each installation."

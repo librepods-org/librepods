@@ -354,6 +354,16 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             AppInfoCard(navigateToReleaseNotesScreen)
+            if (!BuildConfig.PLAY_BUILD) {
+                StyledListItem(
+                    contentText = "Phone and watch updates",
+                    onClick = {
+                        context.startActivity(Intent().setClassName(
+                            context, "org.librepods.updates.UpdateActivity"
+                        ))
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 

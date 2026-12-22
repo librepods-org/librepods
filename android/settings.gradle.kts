@@ -26,3 +26,4 @@ include(":core")
 include(":privileged")
 
 include(":wear")
+include(":updates")

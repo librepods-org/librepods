@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <application>
+        <activity android:name="org.librepods.updates.UpdateActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar"/>
+        <provider android:name="org.librepods.updates.ApkProvider"
+            android:authorities="${applicationId}.relayupdates" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/relay_update_paths"/>
+        </provider>
+    </application>
+</manifest>

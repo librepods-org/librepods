@@ -44,6 +44,11 @@ public class Main extends Activity {
             else requestPermissions(permissions, 1);
         });
         box.addView(toggle);
+        Button updates = new Button(this);
+        updates.setText("Updates");
+        updates.setOnClickListener(v -> startActivity(new Intent(this,
+            org.librepods.updates.UpdateActivity.class)));
+        box.addView(updates);
         scroller.addView(box);
         setContentView(scroller);
     }

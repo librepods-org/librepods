@@ -113,6 +113,9 @@ android {
     }
     productFlavors {
         create("foss") {
+            applicationId = "org.librepods.menachemerps"
+            versionCode = providers.gradleProperty("relayCode").orNull?.toInt() ?: 1
+            versionName = "relay-${versionCode}"
             dimension = "env"
             buildConfigField("Boolean", "PLAY_BUILD", "false")
         }
@@ -152,6 +155,7 @@ android {
 }
 
 dependencies {
+    add("fossImplementation", project(":updates"))
     implementation(project(":core"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.accompanist.permissions)

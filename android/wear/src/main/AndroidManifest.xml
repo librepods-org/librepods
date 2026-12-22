@@ -9,6 +9,12 @@
     <application android:label="LibrePods HR Test" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
+        <service android:name="org.librepods.updates.WatchDelivery" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED"/>
+                <data android:scheme="wear" android:host="*" android:path="/relay/apk"/>
+            </intent-filter>
+        </service>
         <activity android:name=".Main" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
