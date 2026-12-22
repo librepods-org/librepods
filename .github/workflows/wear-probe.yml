@@ -1,0 +1,26 @@
+name: Wear HR probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/wear-heart-rate-relay]
+    paths: ['android/wear/**', '.github/workflows/wear-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: bash gradlew --configure-on-demand --no-configuration-cache :wear:testDebugUnitTest :wear:assembleDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LibrePods-HR-Test
+          path: android/wear/build/outputs/apk/debug/wear-debug.apk
+          if-no-files-found: error
