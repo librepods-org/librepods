@@ -34,7 +34,7 @@ final class Updates {
         long current = Packages.installed(c);
         if (best == 0) return "No relay releases published yet";
         if (best < current) return "Installed version is newer";
-        if (!manual && Packages.prefs(c).getLong("sent",0) == best)
+        if (!ReleasePolicy.shouldTransfer(current,best,Packages.prefs(c).getLong("sent",0),manual))
             return best == current ? "Phone up to date" : "Phone update ready";
         if (!download) return best == current ? "Phone up to date" : "Release " + best + " available";
         String base = BASE + "relay-" + best + "/";

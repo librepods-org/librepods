@@ -7,6 +7,10 @@ import java.io.*;
 import java.util.concurrent.TimeUnit;
 
 public final class WatchDelivery extends WearableListenerService {
+    @Override public com.google.android.gms.tasks.Task<byte[]> onRequest(String nodeId, String path, byte[] request) {
+        if (!WatchCheck.PATH.equals(path)) return null;
+        return Tasks.forResult(WatchCheck.reply(this));
+    }
     public void onDataChanged(DataEventBuffer events) {
         for (DataEvent e : events) if (e.getType() == DataEvent.TYPE_CHANGED)
             receive(this,e.getDataItem());
@@ -22,7 +26,8 @@ public final class WatchDelivery extends WearableListenerService {
             try (InputStream in = result.getInputStream()) {
                 Packages.stage(c,in,true,version,map.getString("hash"));
             } finally { result.release(); }
-            Packages.prefs(c).edit().putString("state","Ready to install " + version).apply();
+            Packages.prefs(c).edit().putLong("ready", version)
+                .putString("state","Ready to install " + version).apply();
         } catch (Exception ex) {
             Packages.prefs(c).edit().putString("state","Transfer failed. Retry from phone.").apply();
         }

@@ -20,6 +20,12 @@ Disable wireless debugging after testing.
 5. Tap Stop or wait five minutes. Confirm the data stops. Disconnect the test sensor
    in Strava before a real workout.
 
+The last-test summary stores only a subscription result and the count of
+successful Bluetooth notifications on the watch. No app subscribed means no
+client enabled notifications, even if the watch itself was paired. A positive
+count is a local Bluetooth result. Check the changing pattern in Strava to
+establish reception. A second client could also have subscribed.
+
 The service holds a bounded partial wake lock for this screen-off experiment.
 No boot receiver, scheduled jobs, or background listener runs between tests.
 The probe omits the optional body location field. Real readings and phone control

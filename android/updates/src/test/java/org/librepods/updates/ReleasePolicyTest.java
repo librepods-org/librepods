@@ -3,6 +3,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ReleasePolicyTest {
+    @Test public void transferOnlyWhenNeededOrRequested() {
+        assertFalse(ReleasePolicy.shouldTransfer(10,10,0,false));
+        assertFalse(ReleasePolicy.shouldTransfer(10,11,11,false));
+        assertTrue(ReleasePolicy.shouldTransfer(10,11,0,false));
+        assertTrue(ReleasePolicy.shouldTransfer(10,10,10,true));
+        assertFalse(ReleasePolicy.shouldTransfer(10,9,0,true));
+    }
+    @Test public void reportOnlyVerifiedPendingWatchUpdates() {
+        assertTrue(ReleasePolicy.status(11,10,11).contains("verified"));
+        assertTrue(ReleasePolicy.status(11,11,11).contains("match"));
+        assertTrue(ReleasePolicy.status(11,10,0).contains("Send"));
+        assertTrue(ReleasePolicy.status(10,11,0).contains("this phone"));
+    }
     @Test public void onlyRelayTags() {
         assertEquals(1001L, ReleasePolicy.code("relay-1001"));
         for (String invalid : new String[]{"v2.0","relay-0","relay-01","relay-9999999999","relay-2-beta"})

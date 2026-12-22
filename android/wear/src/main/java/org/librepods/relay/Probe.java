@@ -26,6 +26,7 @@ public class Probe extends Service {
     long start;
     boolean running;
     int sent;
+    boolean subscribed;
 
     public IBinder onBind(Intent intent) { return null; }
 
@@ -114,8 +115,10 @@ public class Probe extends Service {
                 int result = GATT_SUCCESS;
                 if (prepared) result = GATT_REQUEST_NOT_SUPPORTED;
                 else if (offset != 0) result = GATT_INVALID_OFFSET;
-                else if (Arrays.equals(value, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE))
+                else if (Arrays.equals(value, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                    subscribed = true;
                     clients.add(device);
+                }
                 else if (Arrays.equals(value, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE))
                     clients.remove(device);
                 else result = GATT_REQUEST_NOT_SUPPORTED;
@@ -134,12 +137,19 @@ public class Probe extends Service {
         for (BluetoothDevice device : clients)
             server.notifyCharacteristicChanged(device, hr, false, sample);
         status = (sample[1] & 255) + " BPM • " + (300 - elapsed / 1000) + "s\n"
-            + (clients.isEmpty() ? "Advertising" : "Sent " + sent);
+            + (clients.isEmpty() ? (subscribed ? "Lost subscriber" : "Waiting for app") : "Sent " + sent);
         handler.postDelayed(() -> post(this::tick), 1000);
     }
 
     public void onDestroy() {
         if (running) status = "Stopped";
+        if (start > 0) {
+            String summary = !subscribed ? "No app subscribed" :
+                (sent == 0 ? "Subscribed • none sent" : "Sent " + sent + " notifications");
+            getSharedPreferences("probe",MODE_PRIVATE).edit().putString("last",summary).apply();
+            if (status.equals("Stopped") || status.equals("Test finished"))
+                status = "Last test\n" + summary;
+        }
         active = running = false;
         handler.removeCallbacksAndMessages(null);
         try { if (advertiser != null) advertiser.stopAdvertising(advertising); }

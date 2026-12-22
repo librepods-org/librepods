@@ -10,7 +10,7 @@ import androidx.core.content.FileProvider;
 import java.io.File;
 
 public final class UpdateActivity extends Activity {
-    TextView state;
+    TextView state, watchStatus;
     boolean watch;
     LinearLayout box;
     Button check;
@@ -18,6 +18,16 @@ public final class UpdateActivity extends Activity {
         if ("state".equals(key)) showState();
     };
     void showState() {
+        long ready = Packages.prefs(this).getLong("ready",0);
+        long queued = Packages.prefs(this).getLong("sent",0);
+        if (!watch && queued > 0 && queued <= Packages.installed(this) &&
+            Packages.prefs(this).getString("state","").contains("ready")) {
+            state.setText("Phone up to date");
+            return;
+        }
+        if (watch && ready > 0 && ready <= Packages.installed(this)) {
+            Packages.prefs(this).edit().remove("ready").putString("state","Update installed").apply();
+        }
         state.setText(Packages.prefs(this).getString("state", watch ? "Waiting for phone" : "No checks yet"));
     }
     void button(String label, Runnable action) {
@@ -50,6 +60,26 @@ public final class UpdateActivity extends Activity {
         title.setText((watch ? "Watch " : "LibrePods • Phone ") + Packages.installed(this));
         title.setTextSize(watch ? 17 : 23);
         box.addView(title);
+        if (!watch) {
+            watchStatus = new TextView(this);
+            watchStatus.setText("Check the watch app without starting a workout.");
+            watchStatus.setPadding(0,pad,0,12);
+            box.addView(watchStatus);
+            Button ping = new Button(this);
+            ping.setText("Check watch connection");
+            ping.setOnClickListener(v -> {
+                ping.setEnabled(false);
+                watchStatus.setText("Waiting for watch…");
+                new Thread(() -> {
+                    String result = WatchCheck.run(getApplicationContext());
+                    runOnUiThread(() -> {
+                        watchStatus.setText(result);
+                        ping.setEnabled(true);
+                    });
+                }).start();
+            });
+            box.addView(ping);
+        }
         state = new TextView(this);
         state.setGravity(17);
         state.setPadding(0,18,0,18);

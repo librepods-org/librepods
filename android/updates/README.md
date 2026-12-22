@@ -14,7 +14,11 @@ and device type. No GitHub credentials are bundled with the apps.
 
 After the phone queues the watch asset in the Wear OS Data Layer, open Updates
 on the watch and tap Install. Confirm the system prompt on each device. A queued
-asset does not establish delivery. For a missed transfer, tap Download both /
+asset does not establish delivery. Tap Check watch connection on the phone
+to request the installed and verified pending version numbers directly from
+the watch. This runs only on demand. Matching versions confirm the companion
+link. They say nothing about Strava or the watch's Bluetooth broadcast.
+For a missed transfer, tap Download both /
 resend watch on the phone, even after updating it. The watch never polls GitHub.
 If Wear OS has no installer or no unknown-source settings, use wireless ADB
 with the signed watch.apk from that release. This is a hardware test requirement.

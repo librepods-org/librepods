@@ -20,6 +20,9 @@ public class Main extends Activity {
 
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        String last = getSharedPreferences("probe",MODE_PRIVATE).getString("last",null);
+        if (last != null && !Probe.active && Probe.status.equals("80 / 120 BPM"))
+            Probe.status = "Last test\n" + last;
         ScrollView scroller = new ScrollView(this);
         scroller.setFillViewport(true);
         LinearLayout box = new LinearLayout(this);

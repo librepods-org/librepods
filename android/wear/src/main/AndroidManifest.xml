@@ -11,6 +11,10 @@
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
         <service android:name="org.librepods.updates.WatchDelivery" android:exported="true">
             <intent-filter>
+                <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED"/>
+                <data android:scheme="wear" android:host="*" android:path="/relay/status"/>
+            </intent-filter>
+            <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED"/>
                 <data android:scheme="wear" android:host="*" android:path="/relay/apk"/>
             </intent-filter>
