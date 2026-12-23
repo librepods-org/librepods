@@ -393,8 +393,12 @@ async fn monitor_loop(
                     {
                         MicState::Ready { .. } => {
                             if !shown {
-                                // No-op if the parked state was carried over.
                                 blocking(park_mic).await;
+                            } else if blocking(mic_is_parked).await.unwrap_or(false) {
+                                // It took over the parked state of an earlier
+                                // run (created late, because an app was
+                                // recording): unpark it on the next poll.
+                                shown = false;
                             }
                             refresh_desktop_default_source(&tokio::runtime::Handle::current());
                             source_missing_polls = 0;
@@ -810,12 +814,16 @@ fn park() -> Parked {
         return parked;
     };
     if output::default_source().as_deref() == Some(output::SOURCE_NAME) {
+        parked.default_set = Some(fallback.clone());
+        // Note it before switching: if we are killed right after the switch
+        // (logout), the next run must know that it is to be undone.
+        save_parked(Some(&parked));
         if output::set_default_source(&fallback) {
             info!("[hires] AirPods mic unavailable; default microphone is now {}", fallback);
-            parked.default_set = Some(fallback.clone());
             std::thread::sleep(DEFAULT_SWITCH_SETTLE);
         } else {
             warn!("[hires] could not make {} the default microphone", fallback);
+            parked.default_set = None;
         }
     }
     let left = output::recorders_on(output::SOURCE_NAME);
@@ -823,16 +831,54 @@ fn park() -> Parked {
     parked
 }
 
+/// Whether the mic still has to be parked. A parked state may be left from an
+/// earlier run, and the default can come back to us behind our back: the
+/// session manager picks another one when the mic chosen while parking is
+/// unplugged, or isn't there yet at login. So a parked state only counts while
+/// our mic isn't the default.
+fn needs_parking(parked: bool, default_source: Option<&str>) -> bool {
+    !parked || default_source == Some(output::SOURCE_NAME)
+}
+
+/// What to do with the default mic when unparking.
+#[derive(Debug, PartialEq, Eq)]
+enum DefaultOnUnpark {
+    Restore,
+    AlreadyOurs,
+    /// The user picked another one meanwhile.
+    Leave,
+}
+
+/// `fallback` is the mic made default by parking. If it was unplugged since, the
+/// session manager chose the current default, not the user: restore ours then too.
+fn default_on_unpark(
+    current: Option<&str>,
+    fallback: &str,
+    fallback_exists: impl FnOnce() -> bool,
+) -> DefaultOnUnpark {
+    match current {
+        Some(output::SOURCE_NAME) => DefaultOnUnpark::AlreadyOurs,
+        Some(name) if name == fallback => DefaultOnUnpark::Restore,
+        Some(_) if !fallback_exists() => DefaultOnUnpark::Restore,
+        _ => DefaultOnUnpark::Leave,
+    }
+}
+
 /// Undo park(): restore our mic as the default (unless the user picked another
 /// one meanwhile) and move the apps that were moved back. Blocking.
 fn unpark(parked: &Parked) {
     if let Some(fallback) = &parked.default_set {
-        if output::default_source().as_deref() == Some(fallback.as_str()) {
-            if output::set_default_source(output::SOURCE_NAME) {
-                info!("[hires] AirPods mic back; it's the default microphone again");
+        let current = output::default_source();
+        match default_on_unpark(current.as_deref(), fallback, || output::source_exists(fallback)) {
+            DefaultOnUnpark::Restore => {
+                if output::set_default_source(output::SOURCE_NAME) {
+                    info!("[hires] AirPods mic back; it's the default microphone again");
+                }
             }
-        } else {
-            info!("[hires] default microphone was changed meanwhile; leaving it");
+            DefaultOnUnpark::AlreadyOurs => {}
+            DefaultOnUnpark::Leave => {
+                info!("[hires] default microphone was changed meanwhile; leaving it");
+            }
         }
     }
     if !parked.moved.is_empty() {
@@ -895,12 +941,29 @@ fn mic_is_parked() -> bool {
 
 /// Park the mic now (no bud worn, or LibrePods exiting). Blocking.
 fn park_mic() {
-    let mut mic = shared_mic();
-    if mic.vmic.is_some() && mic.parked.is_none() {
-        let parked = park();
-        save_parked(Some(&parked));
-        mic.parked = Some(parked);
+    park_shared(&mut shared_mic());
+}
+
+/// Park the mic unless it is parked already. Returns whether it had to be.
+/// Blocking; call with the lock held.
+fn park_shared(mic: &mut SharedMic) -> bool {
+    if mic.vmic.is_none()
+        || !needs_parking(mic.parked.is_some(), output::default_source().as_deref())
+    {
+        return false;
     }
+    let mut parked = park();
+    if let Some(earlier) = mic.parked.take() {
+        parked.default_set = parked.default_set.or(earlier.default_set);
+        for recorder in earlier.moved {
+            if !parked.moved.contains(&recorder) {
+                parked.moved.push(recorder);
+            }
+        }
+    }
+    save_parked(Some(&parked));
+    mic.parked = Some(parked);
+    true
 }
 
 /// Unpark the mic (a bud is back in). Blocking.
@@ -940,17 +1003,12 @@ fn schedule_park(runtime: &tokio::runtime::Handle, generation: u64) {
         tokio::time::sleep(DISCONNECT_PARK_DELAY).await;
         let _ = tokio::task::spawn_blocking(move || {
             let mut mic = shared_mic();
-            if mic.vmic.is_none()
-                || mic.users > 0
-                || mic.generation != generation
-                || mic.parked.is_some()
-            {
+            if mic.users > 0 || mic.generation != generation {
                 return;
             }
-            info!("[hires] no AirPods connected; switching apps to another microphone");
-            let parked = park();
-            save_parked(Some(&parked));
-            mic.parked = Some(parked);
+            if park_shared(&mut mic) {
+                info!("[hires] no AirPods connected; apps use another microphone");
+            }
         })
         .await;
     });
@@ -1263,7 +1321,11 @@ fn spawn_decode_thread(
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureAction, Parked, capture_action, carried_over};
+    use super::{
+        CaptureAction, DefaultOnUnpark, Parked, capture_action, carried_over, default_on_unpark,
+        needs_parking,
+    };
+    use crate::audio::output::SOURCE_NAME;
     use crate::audio::output::Recorder;
 
     #[test]
@@ -1296,6 +1358,32 @@ mod tests {
         };
         assert_eq!(carried_over(Some(moved_only)), None);
         assert_eq!(carried_over(None), None);
+    }
+
+    #[test]
+    fn an_old_parked_state_is_not_trusted_over_the_real_default() {
+        // Normal: nothing parked yet.
+        assert!(needs_parking(false, Some(SOURCE_NAME)));
+        assert!(needs_parking(false, Some("webcam")));
+        // Parked and apps really are on another mic: nothing to do.
+        assert!(!needs_parking(true, Some("webcam")));
+        // 2026-12-23: parked by the run before, but the webcam wasn't there yet
+        // at login and our silent mic became the default.
+        assert!(needs_parking(true, Some(SOURCE_NAME)));
+        // Can't tell: leave it alone.
+        assert!(!needs_parking(true, None));
+    }
+
+    #[test]
+    fn unparking_restores_the_default_unless_the_user_changed_it() {
+        use DefaultOnUnpark::*;
+        assert_eq!(default_on_unpark(Some("webcam"), "webcam", || true), Restore);
+        assert_eq!(default_on_unpark(Some(SOURCE_NAME), "webcam", || true), AlreadyOurs);
+        // Another mic was picked while the webcam was still there.
+        assert_eq!(default_on_unpark(Some("headset"), "webcam", || true), Leave);
+        // The webcam was unplugged: the session manager picked the headset.
+        assert_eq!(default_on_unpark(Some("headset"), "webcam", || false), Restore);
+        assert_eq!(default_on_unpark(None, "webcam", || false), Leave);
     }
 
     #[test]

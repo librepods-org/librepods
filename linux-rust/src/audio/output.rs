@@ -528,6 +528,11 @@ pub fn recorders_on(source: &str) -> Vec<Recorder> {
         .collect()
 }
 
+/// True if a source with this name exists (false if we can't tell).
+pub fn source_exists(name: &str) -> bool {
+    source_index(name).is_some()
+}
+
 /// True if any app records from any microphone.
 pub fn any_recorder() -> bool {
     !list_recorders().is_empty()
