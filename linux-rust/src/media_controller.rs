@@ -44,7 +44,7 @@ struct MediaControllerState {
     paused_by_app_services: Vec<String>,
     device_index: Option<u32>,
     cached_a2dp_profile: String,
-    old_in_ear_data: Vec<bool>,
+    worn: WornTracker,
     ear_detection_enabled: bool,
     /// Playback streams that were on the AirPods when we switched the card off,
     /// moved back when the card comes back.
@@ -76,7 +76,7 @@ impl MediaControllerState {
             paused_by_app_services: Vec::new(),
             device_index: None,
             cached_a2dp_profile: String::new(),
-            old_in_ear_data: vec![false, false],
+            worn: WornTracker::default(),
             ear_detection_enabled: true,
             saved_streams: Vec::new(),
             mic_was_active: false,
@@ -313,14 +313,15 @@ impl MediaController {
             old_in_ear_data, new_in_ear_data
         );
 
-        {
+        let ear_change = {
             let mut state = self.state.lock().await;
-            state.old_in_ear_data = new_in_ear_data.clone();
+            let change = state.worn.update(new_in_ear_data.iter().any(|&b| b));
             if !state.ear_detection_enabled {
                 debug!("Ear detection disabled, skipping");
                 return;
             }
-        }
+            change
+        };
 
         let settings = crate::utils::AppSettings::load();
         let mut actions = ear_actions(
@@ -362,6 +363,7 @@ impl MediaController {
         if actions.deactivate_a2dp {
             // Debounced: adjusting a bud briefly reports both out. Media is
             // already paused; only switch the output if nobody put a bud back.
+            // A bud that went in and out again meanwhile started a new wait.
             let controller = self.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(AUDIO_OFF_DEBOUNCE).await;
@@ -382,7 +384,7 @@ impl MediaController {
                             let state = controller.state.lock().await;
                             (
                                 state.connection_ended,
-                                !state.old_in_ear_data.iter().any(|&b| b),
+                                state.worn.still_out_since(ear_change),
                             )
                         };
                         if ended {
@@ -1207,6 +1209,29 @@ impl MediaController {
     }
 }
 
+/// Whether a bud is in an ear, and which change led to that. A delayed "switch
+/// the audio off" only acts if nothing changed since it was scheduled.
+#[derive(Debug, Default)]
+struct WornTracker {
+    worn: bool,
+    changes: u64,
+}
+
+impl WornTracker {
+    /// Note the latest report; returns the number of the current change.
+    fn update(&mut self, worn: bool) -> u64 {
+        if worn != self.worn {
+            self.worn = worn;
+            self.changes += 1;
+        }
+        self.changes
+    }
+
+    fn still_out_since(&self, change: u64) -> bool {
+        !self.worn && self.changes == change
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct EarActions {
     pause: bool,
@@ -1254,7 +1279,7 @@ fn ear_actions(
 
 #[cfg(test)]
 mod tests {
-    use super::{EarActions, ear_actions};
+    use super::{EarActions, WornTracker, ear_actions};
 
     const BOTH: [bool; 2] = [true, true];
     const ONE: [bool; 2] = [true, false];
@@ -1289,6 +1314,30 @@ mod tests {
             let a = ear_actions(&NONE, &new, true, false);
             assert!(a.activate_a2dp && a.resume && !a.pause);
         }
+    }
+
+    #[test]
+    fn a_new_removal_restarts_the_wait() {
+        let mut worn = WornTracker::default();
+        worn.update(true);
+        let first = worn.update(false);
+        assert!(worn.still_out_since(first));
+        // Repeated "both out" reports don't restart it.
+        assert_eq!(worn.update(false), first);
+        assert!(worn.still_out_since(first));
+        // In and out again: only the latest removal's timer may act.
+        worn.update(true);
+        assert!(!worn.still_out_since(first));
+        let second = worn.update(false);
+        assert!(!worn.still_out_since(first));
+        assert!(worn.still_out_since(second));
+    }
+
+    #[test]
+    fn connecting_unworn_counts_as_out() {
+        let mut worn = WornTracker::default();
+        let change = worn.update(false);
+        assert!(worn.still_out_since(change));
     }
 
     #[test]
