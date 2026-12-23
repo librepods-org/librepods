@@ -408,6 +408,8 @@ pub struct AACPManager {
     connected: Arc<watch::Sender<bool>>,
     /// Incremented on every ear-detection report.
     ear_generation: Arc<AtomicU64>,
+    /// The AirPods have sent something on this connection.
+    heard_from: Arc<AtomicBool>,
     /// The user changed conversation awareness while a capture had it
     /// overridden; the capture then must not restore its saved value.
     convo_user_changed: Arc<AtomicBool>,
@@ -432,6 +434,7 @@ impl AACPManager {
             runtime: tokio::runtime::Handle::current(),
             connected: Arc::new(watch::channel(false).0),
             ear_generation: Arc::new(AtomicU64::new(0)),
+            heard_from: Arc::new(AtomicBool::new(false)),
             convo_user_changed: Arc::new(AtomicBool::new(false)),
             audio_tx: Arc::new(std::sync::Mutex::new(None)),
         }
@@ -500,6 +503,12 @@ impl AACPManager {
         let state = self.state.lock().await;
         state.ear_detection_status.is_empty()
             || state.ear_detection_status.contains(&EarDetectionStatus::InEar)
+    }
+
+    /// True once the AirPods have sent anything on this connection. The channel
+    /// can open without them ever answering.
+    pub fn heard_from(&self) -> bool {
+        self.heard_from.load(Ordering::Relaxed)
     }
 
     /// True once the AirPods have reported an ear-detection state on this
@@ -726,8 +735,9 @@ impl AACPManager {
 
         self.connected.send_replace(true);
         let mut tasks = self.tasks.lock().await;
-        tasks.spawn(recv_thread(manager_clone, seq_packet.clone()));
-        tasks.spawn(send_thread(rx, seq_packet));
+        let send_failed = Arc::new(Notify::new());
+        tasks.spawn(recv_thread(manager_clone, seq_packet.clone(), send_failed.clone()));
+        tasks.spawn(send_thread(rx, seq_packet, send_failed));
         true
     }
 
@@ -1542,7 +1552,39 @@ async fn save_devices_json(json: serde_json::Result<String>) {
     }
 }
 
-async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
+/// Healthy AirPods answer the handshake within 2 s. A channel that opens but
+/// stays silent (seen once in 168 connections, for 13 minutes) never recovers by
+/// itself: close it, so that it's opened again (see supervise_airpods).
+const FIRST_PACKET_TIMEOUT: Duration = Duration::from_secs(8);
+
+enum Next {
+    Received(std::io::Result<usize>),
+    /// Nothing arrived before the deadline for the first packet.
+    Silent,
+    /// The send task ended: commands can't reach the AirPods any more.
+    SendFailed,
+}
+
+async fn next_packet(
+    recv: impl Future<Output = std::io::Result<usize>>,
+    first_packet_by: Option<Instant>,
+    send_failed: &Notify,
+) -> Next {
+    let silent = async {
+        match first_packet_by {
+            Some(deadline) => tokio::time::sleep_until(deadline).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        result = recv => Next::Received(result),
+        _ = send_failed.notified() => Next::SendFailed,
+        _ = silent => Next::Silent,
+    }
+}
+
+async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>, send_failed: Arc<Notify>) {
     let mut buf = vec![0u8; RECV_BUF_LEN];
     // Not awaited here: setting the mic up talks to the sound server, which can
     // take seconds, and the AirPods' handshake replies must be read meanwhile.
@@ -1556,7 +1598,25 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
     let mut packets: u64 = 0;
     let mut last_opcode: Option<u8> = None;
     loop {
-        match sp.recv(&mut buf).await {
+        let first_packet_by = (packets == 0).then(|| started + FIRST_PACKET_TIMEOUT);
+        let received = match next_packet(sp.recv(&mut buf), first_packet_by, &send_failed).await {
+            Next::Received(result) => result,
+            Next::Silent => {
+                warn!(
+                    "The AirPods sent nothing for {}s after the AACP channel opened; closing it",
+                    FIRST_PACKET_TIMEOUT.as_secs()
+                );
+                break;
+            }
+            Next::SendFailed => {
+                warn!(
+                    "Sending on the AACP channel failed after {}s; closing it",
+                    started.elapsed().as_secs()
+                );
+                break;
+            }
+        };
+        match received {
             Ok(0) => {
                 info!(
                     "AACP link closed by the AirPods after {}s ({} packets, last opcode {})",
@@ -1569,6 +1629,9 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
             Ok(n) => {
                 let data = &buf[..n];
                 packets += 1;
+                if packets == 1 {
+                    manager.heard_from.store(true, Ordering::Relaxed);
+                }
 
                 // Forward audio SDUs to the audio thread, leaving control SDUs for the control thread.
                 if crate::bluetooth::aacp_audio::is_audio(data) {
@@ -1598,16 +1661,15 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
                     packets,
                     fmt_opcode(last_opcode)
                 );
-                let mut state = manager.state.lock().await;
-                state.owns = false;
-                state.connected_devices.clear();
-                state.control_command_status_list.clear();
                 break;
             }
         }
     }
     {
         let mut state = manager.state.lock().await;
+        state.owns = false;
+        state.connected_devices.clear();
+        state.control_command_status_list.clear();
         state.sender = None;
         // Stale "InEar" would otherwise drive takeover / mic decisions later.
         state.ear_detection_status.clear();
@@ -1624,7 +1686,11 @@ fn fmt_opcode(opcode: Option<u8>) -> String {
     }
 }
 
-async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
+async fn send_thread(
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    sp: Arc<SeqPacket>,
+    send_failed: Arc<Notify>,
+) {
     while let Some(data) = rx.recv().await {
         let mut attempts = 0;
         loop {
@@ -1639,6 +1705,9 @@ async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
                 }
                 Err(e) => {
                     error!("Failed to send data: {}", e);
+                    // Without this the channel would look connected while every
+                    // later command is lost.
+                    send_failed.notify_one();
                     return;
                 }
             }
@@ -1734,6 +1803,36 @@ mod tests {
         assert_eq!(info.le_keys.irk, "aabbccdd");
         let printed = format!("{info:?}");
         assert!(!printed.contains("aabbccdd") && printed.contains("<hidden>"), "{printed}");
+    }
+
+    #[tokio::test]
+    async fn a_silent_or_broken_channel_is_noticed() {
+        use super::{Next, next_packet};
+        use std::time::Duration;
+        use tokio::time::Instant;
+        let ok = tokio::sync::Notify::new();
+        let soon = || Some(Instant::now() + Duration::from_millis(30));
+
+        // Opened, but nothing ever arrives.
+        let never = std::future::pending::<std::io::Result<usize>>();
+        assert!(matches!(next_packet(never, soon(), &ok).await, Next::Silent));
+        // A slow first packet still counts.
+        let slow = async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            Ok(7)
+        };
+        assert!(matches!(next_packet(slow, soon(), &ok).await, Next::Received(Ok(7))));
+        // After the first packet, silence is normal.
+        let quiet = async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            Ok(7)
+        };
+        assert!(matches!(next_packet(quiet, None, &ok).await, Next::Received(Ok(7))));
+        // The sender died.
+        let failed = tokio::sync::Notify::new();
+        failed.notify_one();
+        let never = std::future::pending::<std::io::Result<usize>>();
+        assert!(matches!(next_packet(never, None, &failed).await, Next::SendFailed));
     }
 
     /// Counts announced in a packet must not be trusted beyond its length.

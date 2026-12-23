@@ -337,7 +337,9 @@ async fn monitor_loop(
         // The report also marks the end of the AACP handshake; a mic START sent
         // before that is ignored by the AirPods (the capture then stalls and has
         // to be restarted) and lands in the middle of A2DP setup.
-        let ear_known = aacp.ear_status_reported().await || started.elapsed() > EAR_REPORT_WAIT;
+        // With no packet at all the channel is dead: don't hand apps its mic.
+        let ear_known = aacp.ear_status_reported().await
+            || (started.elapsed() > EAR_REPORT_WAIT && aacp.heard_from());
         if worn_now {
             out_since = None;
             seen_worn |= ear_known;
