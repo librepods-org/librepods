@@ -12,8 +12,10 @@ import java.nio.charset.StandardCharsets;
 // All session state is confined to the main looper, including the BLE callbacks.
 public final class LiveListener extends WatchDelivery {
     private static final Handler main = new Handler(Looper.getMainLooper());
-    static long session, lastContact, lastReading, previous, stopped;
+    static long session, lastContact, lastReading, previous, stopped, offset;
     static String owner;
+    // Why the last session ended. The phone asks after the service is already gone.
+    static String stopReason = "Watch stopped";
     static boolean rename, starting;
     static Probe service;
 
@@ -40,6 +42,7 @@ public final class LiveListener extends WatchDelivery {
         starting = false;
     }
     static void stop(Context c) {
+        stopReason = "Watch stopped";
         clear();
         c.stopService(new Intent(c,Probe.class));
     }
@@ -61,7 +64,7 @@ public final class LiveListener extends WatchDelivery {
     }
     static String receive(Context c,String node,RelayPacket packet) {
         long now = SystemClock.elapsedRealtime();
-        if (packet.session == stopped) return "END Watch stopped";
+        if (packet.session == stopped) return "END " + stopReason;
         if (packet.op == STOP) {
             if (packet.session == session && node.equals(owner)) stop(c);
             return "END Stopped";
@@ -70,18 +73,21 @@ public final class LiveListener extends WatchDelivery {
         if (packet.op == START && session != packet.session) {
             if (pending() || service != null) return "END Watch busy. Stop the previous relay.";
             session = packet.session;
+            stopReason = "Watch stopped";
             owner = node;
             rename = packet.rename;
             previous = 0;
+            offset = Long.MAX_VALUE;
             lastReading = now;
         }
         if (packet.session != session || !node.equals(owner)) return "RETRY";
         lastContact = now;
+        offset = packet.offset(offset,System.currentTimeMillis());
         if (service == null) {
             if (packet.op != START) return "RETRY";
             return launch(c) ? "Starting watch…" : "ARM";
         }
-        if (packet.validSample(session,previous,System.currentTimeMillis())) {
+        if (packet.validSample(session,previous,System.currentTimeMillis()-offset)) {
             previous = packet.time;
             lastReading = now;
             service.forward(packet);

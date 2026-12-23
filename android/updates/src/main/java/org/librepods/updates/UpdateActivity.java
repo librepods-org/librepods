@@ -2,6 +2,7 @@ package org.librepods.updates;
 
 import android.app.Activity;
 import android.content.*;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -71,6 +72,10 @@ public final class UpdateActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setBackgroundTintList(new ColorStateList(
+            new int[][]{{-android.R.attr.state_enabled},{}},
+            new int[]{0xff777777,getColor(android.R.color.system_accent1_600)}));
+        b.setTextColor(0xffffffff);
         b.setOnClickListener(v -> action.run());
         parent.addView(b,wide(8));
         return b;
@@ -124,7 +129,13 @@ public final class UpdateActivity extends Activity {
             text(setup,"1. Tap Download and send to watch.\n2. Tap Install phone update if one is ready.\n"
                 + "3. On the watch, open LibrePods Relay, then Updates, then Install.\n"
                 + "4. Check the connection. The versions should match.\n\n"
-                + "First time on the watch? The app has to be installed with ADB. See the README.",14);
+                + "First time on the watch? The app has to be installed with ADB.",14);
+            button(setup,"Open watch install guide",() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/MenachemErps/librepods#install-the-pair")));
+                } catch (ActivityNotFoundException ex) { state.setText("No browser found"); }
+            });
             LinearLayout link = card("Watch");
             watchStatus = text(link,"Not checked yet",14);
             Button ping = button(link,"Check watch connection",() -> {});

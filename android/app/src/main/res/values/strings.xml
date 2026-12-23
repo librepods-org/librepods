@@ -464,4 +464,27 @@
     <string name="show_close_button">Show close button</string>
     <string name="angular_velocity">Angular velocity</string>
     <string name="test_head_gestures">Test Head Gestures</string>
+    <string name="relay_title">AirPods Pro 3 • Watch relay</string>
+    <string name="relay_intro">Share live BPM with a nearby Bluetooth heart rate app.</string>
+    <string name="relay_privacy">Nearby apps may receive your BPM. Stop the relay after your workout.</string>
+    <string name="relay_rename">Rename watch for Bluetooth</string>
+    <string name="relay_rename_description">The watch appears as “AirPods Pro 3” while relaying.</string>
+    <string name="relay_start">Start relay</string>
+    <string name="relay_stop">Stop relay</string>
+    <string name="relay_setup">Watch setup and updates</string>
+    <string name="relay_updates">Phone and watch updates</string>
+    <string name="relay_connecting">Connecting to watch…</string>
+    <string name="relay_stopped">Stopped</string>
+    <string name="relay_watch_unavailable">Watch unavailable. Check both app versions.</string>
+    <string name="relay_one_watch">Connect one nearby watch</string>
+    <string name="relay_reconnecting">Reconnecting… Check that the updated watch is nearby.</string>
+    <string name="relay_start_on_watch">Open LibrePods Relay on the watch and tap Start relay.</string>
+    <string name="relay_no_monitoring">Could not start AirPods monitoring</string>
+    <string name="relay_no_readings">No fresh AirPods readings for two minutes</string>
+    <string name="relay_time_limit">Four-hour limit reached</string>
+    <string name="relay_start_failed">Could not start relay. Reconnect your AirPods.</string>
+    <string name="relay_stopping">Stopping…</string>
+    <string name="relay_stop_unconfirmed">Stop unconfirmed. Watch times out after 60 seconds.</string>
+    <string name="relay_ended">Heart rate relay stopped</string>
+    <string name="tile_disconnected">Disconnected</string>
 </resources>

@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacketType
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AudioSourcePacket
@@ -66,6 +67,9 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+
+// Only the debug screen reads old packets, so keep the list bounded.
+private const val MAX_PACKETS = 500
 
 class AACPManager(private val device: AppleDevice) {
     private val macParts = device.macAddress.value.split(":")
@@ -131,7 +135,8 @@ class AACPManager(private val device: AppleDevice) {
             CoroutineScope(Dispatchers.IO).launch {
                 Log.i(TAG, "starting to read data...")
 
-                while (socket.isConnected) {
+                var open = true
+                while (open && socket.isConnected) {
                     try {
                         val buffer = ByteArray(1024)
                         val bytesRead = socket.inputStream.read(buffer)
@@ -147,11 +152,18 @@ class AACPManager(private val device: AppleDevice) {
 
                         } else if (bytesRead == -1) {
                             Log.i("AirPodsService", "socket closed (bytesRead = -1)")
+                            open = false
                         }
                     } catch (e: Exception) {
                         Log.i(TAG, "Error reading data, we have probably disconnected.")
                         e.printStackTrace()
+                        open = false
                     }
+                }
+                // isConnected stays true when the other end drops, so clean up here.
+                if (this@AACPManager.socket === socket) {
+                    disconnect()
+                    device.updateConnectionState(ConnectionState.DISCONNECTED)
                 }
             }
         } ?: run {
@@ -185,7 +197,7 @@ class AACPManager(private val device: AppleDevice) {
 
                 device.updateState {
                     it.copy(
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
 
@@ -226,7 +238,7 @@ class AACPManager(private val device: AppleDevice) {
                 device.updateState {
                     it.copy(
                         primaryComponent = packet.primary,
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
             }
@@ -240,7 +252,7 @@ class AACPManager(private val device: AppleDevice) {
                 device.updateState {
                     it.copy(
                         capabilities = parseCapabilitiesResponse(packet.rawPacket),
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
             }
@@ -276,7 +288,7 @@ class AACPManager(private val device: AppleDevice) {
 
                     state.copy(
                         battery = merged,
-                        aacpPackets = state.aacpPackets + batteryPacket
+                        aacpPackets = state.aacpPackets.takeLast(MAX_PACKETS - 1) + batteryPacket
                     )
                 }
             }
@@ -307,7 +319,7 @@ class AACPManager(private val device: AppleDevice) {
 
                 device.updateState {
                     it.copy(
-                        aacpPackets = it.aacpPackets + controlCommandPacket
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + controlCommandPacket
                     )
                 }
             }
@@ -318,7 +330,7 @@ class AACPManager(private val device: AppleDevice) {
                 device.updateState {
                     it.copy(
                         componentState = earDetectionResponsePacket.componentStates,
-                        aacpPackets = it.aacpPackets + earDetectionResponsePacket
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + earDetectionResponsePacket
                     )
                 }
             }
@@ -332,7 +344,7 @@ class AACPManager(private val device: AppleDevice) {
                 device.updateState {
                     it.copy(
                         conversationAwarenessState = payload.getOrElse(3, {0}).toInt(),
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
             }
@@ -371,7 +383,7 @@ class AACPManager(private val device: AppleDevice) {
 
                 device.updateState {
                     it.copy(
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
             }
@@ -390,7 +402,7 @@ class AACPManager(private val device: AppleDevice) {
 
                 device.updateState {
                     it.copy(
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
             }
@@ -402,7 +414,7 @@ class AACPManager(private val device: AppleDevice) {
                     device.updateState {
                         it.copy(
                             audioSource = packet.audioSource,
-                            aacpPackets = it.aacpPackets + packet
+                            aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                         )
                     }
                 } catch (e: Exception) {
@@ -417,7 +429,7 @@ class AACPManager(private val device: AppleDevice) {
                     device.updateState {
                         it.copy (
                             connectedDevices = packet.connectedDevices,
-                            aacpPackets = it.aacpPackets + packet
+                            aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                         )
                     }
                 } catch (e: Exception) {
@@ -476,7 +488,7 @@ class AACPManager(private val device: AppleDevice) {
 
                 device.updateState {
                     it.copy(
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
             }
@@ -524,7 +536,7 @@ class AACPManager(private val device: AppleDevice) {
                         headphoneAccommodation = eqData,
                         headphoneAccommodationEnabledForMedia = eqOnMedia,
                         headphoneAccommodationEnabledForPhone = eqOnPhone,
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
             }
@@ -534,7 +546,7 @@ class AACPManager(private val device: AppleDevice) {
 
                 device.updateState {
                     it.copy(
-                        aacpPackets = it.aacpPackets + informationPacket
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + informationPacket
                     )
                 }
                 device.updateMetadata { informationPacket.metadata }
@@ -549,7 +561,7 @@ class AACPManager(private val device: AppleDevice) {
                     device.updateState {
                         it.copy(
                             customEq = customEq,
-                            aacpPackets = it.aacpPackets + customEqPacket
+                            aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + customEqPacket
                         )
                     }
                 } catch (e: Exception) {
@@ -575,7 +587,7 @@ class AACPManager(private val device: AppleDevice) {
                     Log.i(TAG, "Received MAC address packet: $macAddress, extra1: ${extra1.toHexString()}, extra2: ${extra2.toHexString()}")
                     device.updateState {
                         it.copy(
-                            aacpPackets = it.aacpPackets + AACPPacket.createUnknownPacket(
+                            aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + AACPPacket.createUnknownPacket(
                                 opcode = MessageOpcode.MAC_ADDRESS,
                                 payload = packet.copyOfRange(6, packet.size)
                             )
@@ -593,7 +605,7 @@ class AACPManager(private val device: AppleDevice) {
                 )
                 device.updateState {
                     it.copy(
-                        aacpPackets = it.aacpPackets + packet
+                        aacpPackets = it.aacpPackets.takeLast(MAX_PACKETS - 1) + packet
                     )
                 }
                 Log.d(TAG, "Unhandled messageOpcode received: 0x${opcode.toHexString()}")

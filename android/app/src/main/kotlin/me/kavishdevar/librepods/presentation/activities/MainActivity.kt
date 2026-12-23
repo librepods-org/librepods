@@ -197,7 +197,8 @@ fun Main() {
     val currentVersion = BuildConfig.VERSION_NAME.removeSuffix("-debug").removeSuffix("-play")
     val lastVersionShown = appState.lastVersionShown
 
-    val releaseNotesShown = lastVersionShown == currentVersion
+    // Relay builds are numbered per release and have no upstream release notes.
+    val releaseNotesShown = lastVersionShown == currentVersion || currentVersion.startsWith("relay-")
 
     val devicesState = remember(librepodsService.value) {
         librepodsService.value?.devices ?: MutableStateFlow(emptyMap())

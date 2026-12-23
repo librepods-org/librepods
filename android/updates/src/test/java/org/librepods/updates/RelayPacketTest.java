@@ -29,11 +29,22 @@ public class RelayPacketTest {
         assertFalse(p.validSample(42,0,9000));
     }
     @Test public void onlyNewSessionsCheckClocks() {
-        assertTrue(new RelayPacket(START,42,1000,0,false).clockRejected(0,9000));
+        assertTrue(new RelayPacket(START,42,1000,0,false).clockRejected(0,31001));
+        assertFalse(new RelayPacket(START,42,1000,0,false).clockRejected(0,9000));
         assertFalse(new RelayPacket(START,42,8000,0,false).clockRejected(0,9000));
         assertFalse(new RelayPacket(START,42,1000,0,false).clockRejected(42,9000));
         assertFalse(new RelayPacket(SAMPLE,42,1000,90,false).clockRejected(42,9000));
         assertFalse(new RelayPacket(PING,42,1000,0,false).clockRejected(42,9000));
+    }
+    @Test public void skewedClocksStillAcceptSamples() {
+        // The watch is 8 seconds ahead, then 8 seconds behind.
+        for (long skew : new long[]{8000,-8000}) {
+            long offset = new RelayPacket(START,42,100000,0,false).offset(Long.MAX_VALUE,100000+skew+4000);
+            offset = new RelayPacket(PING,42,103000,0,false).offset(offset,103000+skew+100);
+            RelayPacket sample = new RelayPacket(SAMPLE,42,104000,90,false);
+            assertTrue(sample.validSample(42,0,104000+skew+300-offset));
+            assertFalse(sample.validSample(42,0,104000+skew+9000-offset));
+        }
     }
     @Test(expected=IllegalArgumentException.class) public void malformed() { decode(new byte[17]); }
     @Test(expected=IllegalArgumentException.class) public void zero() { new RelayPacket(SAMPLE,1,5,0,false); }

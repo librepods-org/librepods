@@ -73,6 +73,7 @@ import me.kavishdevar.librepods.core.devices.format
 import me.kavishdevar.librepods.core.devices.hasSameState
 import me.kavishdevar.librepods.core.utils.redactMac
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
+import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
@@ -264,6 +265,19 @@ class LibrePodsService: Service() {
         }
     }
 
+    private var listeningForCalls = false
+
+    // Runs again on each start, so permissions granted later are picked up.
+    private fun registerCallListener() {
+        if (listeningForCalls ||
+            checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        getSystemService(TelephonyManager::class.java)
+            .registerTelephonyCallback(mainExecutor, telephonyCallback)
+        listeningForCalls = true
+    }
+
     override fun onCreate() {
         super.onCreate()
 
@@ -284,22 +298,13 @@ class LibrePodsService: Service() {
             }
         )
 
-        if (
-            checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
-        ) {
-            val telephonyManager = getSystemService(TelephonyManager::class.java)
-
-            telephonyManager.registerTelephonyCallback(
-                mainExecutor,
-                telephonyCallback
-            )
-        }
+        registerCallListener()
 
         startForegroundNotification()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        registerCallListener()
         if (intent != null) {
             when (intent.action) {
                 LibrePodsIntents.ACTION_CONNECT -> {
@@ -512,7 +517,8 @@ class LibrePodsService: Service() {
                     context = this,
                     bluetoothAdapter = bluetoothAdapter,
                     bluetoothDevice = bluetoothDevice,
-                    currentState = if (isConnectedMethod.invoke(bluetoothDevice) as Boolean) ConnectionState.AVAILABLE else ConnectionState.DISCONNECTED
+                    currentState = if (isConnectedMethod.invoke(bluetoothDevice) as Boolean) ConnectionState.AVAILABLE else ConnectionState.DISCONNECTED,
+                    attAllowed = { XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false) }
                 )
             }
 
@@ -994,7 +1000,8 @@ class LibrePodsService: Service() {
 
                     val leftBattery = state.battery.find { it.component == BatteryComponent.LEFT }?.level ?: 0
                     val rightBattery = state.battery.find { it.component == BatteryComponent.RIGHT }?.level ?: 0
-                    val batteryPercentage = leftBattery.coerceAtMost(rightBattery)
+                    val batteryPercentage = if (leftBattery > 0 && rightBattery > 0) minOf(leftBattery, rightBattery)
+                        else maxOf(leftBattery, rightBattery)
 
                     islandWindow.show(
                         name = metadata.name,

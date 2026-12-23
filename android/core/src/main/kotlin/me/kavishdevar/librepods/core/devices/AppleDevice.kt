@@ -43,7 +43,8 @@ class AppleDevice(
     override val context: Context,
     override val bluetoothAdapter: BluetoothAdapter,
     override val bluetoothDevice: BluetoothDevice,
-    currentState: ConnectionState
+    currentState: ConnectionState,
+    private val attAllowed: () -> Boolean = { false },
 ) : Device<AppleState, AppleSettings, AppleMetadata> {
     override val macAddress = MacAddress(bluetoothDevice.address)
     private val _state = MutableStateFlow(AppleState())
@@ -118,7 +119,7 @@ class AppleDevice(
     }
 
     val aacp = AACPManager(this)
-    val att = ATTManager(this)
+    val att = ATTManager(this, attAllowed)
 
 
     // ik, probably wrong place. TODO
@@ -145,12 +146,16 @@ class AppleDevice(
 
         val success = aacp.connect() // && att.connect()
 
-        CoroutineScope(Dispatchers.IO).launch {
+        if (success) CoroutineScope(Dispatchers.IO).launch {
+            val loudSound = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)
+            val transparency = readATTCharacteristic(ATTHandle.TRANSPARENCY)
+            val hearingAid = readATTCharacteristic(ATTHandle.HEARING_AID)
             _state.update {
                 it.copy(
-                    loudSoundReductionEnabled = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)?.getOrNull(0)?.toInt() == 1,
-                    transparencyData = readATTCharacteristic(ATTHandle.TRANSPARENCY)?: byteArrayOf(),
-                    hearingAidData = readATTCharacteristic(ATTHandle.HEARING_AID)?: byteArrayOf()
+                    loudSoundReductionEnabled = loudSound?.let { value -> value.getOrNull(0)?.toInt() == 1 }
+                        ?: it.loudSoundReductionEnabled,
+                    transparencyData = transparency ?: it.transparencyData,
+                    hearingAidData = hearingAid ?: it.hearingAidData
                 )
             }
         }
@@ -287,7 +292,7 @@ class AppleDevice(
                 SensorServiceType.CMA_COMMAND
             }
             else -> {
-                if (metadata.value.version3.ifBlank { "8" }.first().digitToInt() >= 8) SensorServiceType.DEVMOTION6 else SensorServiceType.ACTIVITY
+                if ((metadata.value.version3.firstOrNull()?.digitToIntOrNull() ?: 8) >= 8) SensorServiceType.DEVMOTION6 else SensorServiceType.ACTIVITY
             }
         }
         aacp.setSensorServiceReportInterval(
@@ -308,7 +313,7 @@ class AppleDevice(
                 SensorServiceType.DEVMOTION6
             }
             else -> {
-                if (metadata.value.version3.ifBlank { "8" }.first().digitToInt() >= 8) SensorServiceType.DEVMOTION6 else SensorServiceType.ACTIVITY
+                if ((metadata.value.version3.firstOrNull()?.digitToIntOrNull() ?: 8) >= 8) SensorServiceType.DEVMOTION6 else SensorServiceType.ACTIVITY
             }
         }
         aacp.setSensorServiceReportInterval(

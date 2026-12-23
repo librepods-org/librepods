@@ -1,5 +1,8 @@
 package me.kavishdevar.librepods.presentation.screens.apple
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock.elapsedRealtime
@@ -9,6 +12,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.presentation.components.primitives.MaterialButtonStyle
+import me.kavishdevar.librepods.presentation.components.primitives.StyledButton
+import me.kavishdevar.librepods.presentation.components.primitives.StyledToggle
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
@@ -26,26 +34,42 @@ import kotlin.random.Random
 // The existing LibrePods foreground service owns the AirPods connection.
 // Keep a session alive across screen changes, but never across a process restart.
 internal object LiveRelay {
-    val status = MutableStateFlow("Share live BPM with a nearby Bluetooth heart rate app.")
+    val status = MutableStateFlow("")
     val running = MutableStateFlow(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
 
     @Synchronized fun stop() { job?.cancel() }
 
+    private class NoNearbyWatch : Exception()
+
+    private fun notifyEnded(context: Context, reason: String) {
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        notifications.createNotificationChannel(
+            NotificationChannel("relay",context.getString(R.string.relay_title),NotificationManager.IMPORTANCE_HIGH))
+        notifications.notify(57221,Notification.Builder(context,"relay")
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle(context.getString(R.string.relay_ended))
+            .setContentText(reason)
+            .setStyle(Notification.BigTextStyle().bigText(reason))
+            .setAutoCancel(true)
+            .build())
+    }
+
     @Synchronized fun begin(context: Context, device: AppleDevice, rename: Boolean) {
         if (running.value) return
         running.value = true
-        status.value = "Connecting to watch…"
+        status.value = context.getString(R.string.relay_connecting)
         job = scope.launch {
             val id = Random.nextLong(1,Long.MAX_VALUE)
             var peer: String? = null
             var ownsHr = false
-            var end = "Stopped"
+            var end = context.getString(R.string.relay_stopped)
+            var problem = context.getString(R.string.relay_watch_unavailable)
             fun send(op: Int, time: Long = System.currentTimeMillis(), bpm: Int = 0): String {
                 if (peer == null) {
                     val nodes = Tasks.await(Wearable.getNodeClient(context).connectedNodes,4,TimeUnit.SECONDS)
-                    peer = nodes.singleOrNull { it.isNearby }?.id ?: error("Connect one nearby watch")
+                    peer = nodes.singleOrNull { it.isNearby }?.id ?: throw NoNearbyWatch()
                 }
                 val frame = RelayPacket(op,id,time,bpm,rename)
                 return Tasks.await(Wearable.getMessageClient(context).sendRequest(
@@ -61,13 +85,13 @@ internal object LiveRelay {
                 var ready = false
                 if (device.state.value.hrmState == BuddyState.INACTIVE) {
                     ownsHr = device.startHr()
-                    if (!ownsHr) { end = "Could not start AirPods monitoring"; return@launch }
+                    if (!ownsHr) { end = context.getString(R.string.relay_no_monitoring); return@launch }
                 }
                 while (isActive) {
                     val now = elapsedRealtime()
-                    if (now - started >= 4*3600000L) { end = "Four-hour limit reached"; break }
-                    if (now - lastReply >= LINK_TIMEOUT) { end = "Watch unavailable. Check both app versions."; break }
-                    if (readings.quietFor(now) >= SENSOR_TIMEOUT) { end = "No fresh AirPods readings for two minutes"; break }
+                    if (now - started >= 4*3600000L) { end = context.getString(R.string.relay_time_limit); break }
+                    if (now - lastReply >= LINK_TIMEOUT) { end = problem; break }
+                    if (readings.quietFor(now) >= SENSOR_TIMEOUT) { end = context.getString(R.string.relay_no_readings); break }
                     if (now >= nextSensorRetry && readings.quietFor(now) >= 15000L &&
                         device.connectionState.value == ConnectionState.CONNECTED) {
                         nextSensorRetry = now + 15000L
@@ -91,12 +115,13 @@ internal object LiveRelay {
                             else -> send(PING)
                         }
                         lastReply = elapsedRealtime()
+                        problem = context.getString(R.string.relay_watch_unavailable)
                         nextPing = lastReply + 3000
                         when {
                             reply.startsWith("END ") -> { end = reply.drop(4); break }
                             reply == "ARM" -> {
                                 ready = false
-                                status.value = "Open LibrePods Relay on the watch and tap Start relay."
+                                status.value = context.getString(R.string.relay_start_on_watch)
                                 delay(2000)
                             }
                             reply == "RETRY" -> { ready = false; delay(1000) }
@@ -108,21 +133,26 @@ internal object LiveRelay {
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (e: Exception) {
-                        status.value = "Reconnecting… Check that the updated watch is nearby."
+                        if (e is NoNearbyWatch) problem = context.getString(R.string.relay_one_watch)
+                        status.value = context.getString(
+                            if (e is NoNearbyWatch) R.string.relay_one_watch else R.string.relay_reconnecting)
                         ready = false
                         delay(1800)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (e: Exception) { end = "Could not start relay. Reconnect your AirPods." }
+            catch (e: Exception) { end = context.getString(R.string.relay_start_failed) }
             finally {
-                status.value = "Stopping…"
+                status.value = context.getString(R.string.relay_stopping)
                 // Leave monitoring on if the heart rate alert still needs it.
                 if (ownsHr && !device.settings.value.hrmAlertEnabled) runCatching { device.stopHr() }
                 if (peer != null && runCatching { send(STOP) }.isFailure)
-                    end += " • Stop unconfirmed. Watch times out after 60 seconds."
+                    end += " • " + context.getString(R.string.relay_stop_unconfirmed)
                 status.value = end
                 running.value = false
+                // You are probably in Strava by now, so say why the relay went away.
+                // Not after Stop, pressed on either device.
+                if (isActive && end != "Watch stopped") notifyEnded(context,end)
             }
         }
     }
@@ -135,33 +165,39 @@ internal fun RelayControl(device: AppleDevice) {
     val status by LiveRelay.status.collectAsState()
     val prefs = remember { context.getSharedPreferences("relayOptions",Context.MODE_PRIVATE) }
     var rename by remember { mutableStateOf(prefs.getBoolean("name",true)) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("AirPods Pro 3 • Watch relay",style = MaterialTheme.typography.titleMedium)
-            Text(status)
-            if (!running) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Temporarily name watch Bluetooth “AirPods Pro 3”",Modifier.weight(1f))
-                    Switch(checked = rename, onCheckedChange = {
-                        rename = it
-                        prefs.edit().putBoolean("name",it).apply()
-                    })
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+            Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.relay_title),style = MaterialTheme.typography.titleMedium)
+                Text(status.ifEmpty { stringResource(R.string.relay_intro) })
+                Text(stringResource(R.string.relay_privacy),style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (!running) {
+            StyledToggle(
+                label = stringResource(R.string.relay_rename),
+                description = stringResource(R.string.relay_rename_description),
+                checked = rename,
+                onCheckedChange = {
+                    rename = it
+                    prefs.edit().putBoolean("name",it).apply()
                 }
-                Text("Nearby apps may receive your BPM. Stop the relay after your workout.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            Button(onClick = {
-                if (running) LiveRelay.stop() else LiveRelay.begin(context,device,rename)
-            },modifier = Modifier.fillMaxWidth()) {
-                Text(if (running) "Stop relay" else "Start relay")
-            }
-            TextButton(onClick = {
-                context.startActivity(Intent()
-                    .setClassName(context, "org.librepods.updates.UpdateActivity")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            },modifier = Modifier.fillMaxWidth()) {
-                Text("Watch setup and updates")
-            }
+            )
+        }
+        StyledButton(
+            onClick = { if (running) LiveRelay.stop() else LiveRelay.begin(context,device,rename) },
+            modifier = Modifier.fillMaxWidth(),
+            materialButtonStyle = MaterialButtonStyle.Filled
+        ) {
+            Text(stringResource(if (running) R.string.relay_stop else R.string.relay_start))
+        }
+        TextButton(onClick = {
+            context.startActivity(Intent()
+                .setClassName(context, "org.librepods.updates.UpdateActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        },modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.relay_setup))
         }
     }
 }

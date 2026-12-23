@@ -26,6 +26,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import me.kavishdevar.librepods.data.app.LibrePodsIntents
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.services.LibrePodsService
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -40,20 +41,20 @@ class NoiseControlWidget : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.listening_mode_widget)
 
             val intent = Intent(context, LibrePodsService::class.java).apply {
-                action = "ACTION_SET_ANC_MODE"
+                action = LibrePodsIntents.ACTION_SET_ANC_MODE
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             }
 
-            val offIntent = Intent(intent).putExtra("ANC_MODE", 1)
-            val transparencyIntent = Intent(intent).putExtra("ANC_MODE", 3)
-            val adaptiveIntent = Intent(intent).putExtra("ANC_MODE", 4)
-            val ancIntent = Intent(intent).putExtra("ANC_MODE", 2)
+            val offIntent = Intent(intent).putExtra(LibrePodsIntents.Extras.ANC_MODE, 1)
+            val transparencyIntent = Intent(intent).putExtra(LibrePodsIntents.Extras.ANC_MODE, 3)
+            val adaptiveIntent = Intent(intent).putExtra(LibrePodsIntents.Extras.ANC_MODE, 4)
+            val ancIntent = Intent(intent).putExtra(LibrePodsIntents.Extras.ANC_MODE, 2)
 
             views.setOnClickPendingIntent(
                 R.id.widget_off_button,
                 PendingIntent.getForegroundService(
                     context,
-                    0,
+                    appWidgetId * 4 + 0,
                     offIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -62,7 +63,7 @@ class NoiseControlWidget : AppWidgetProvider() {
                 R.id.widget_transparency_button,
                 PendingIntent.getForegroundService(
                     context,
-                    1,
+                    appWidgetId * 4 + 1,
                     transparencyIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -71,7 +72,7 @@ class NoiseControlWidget : AppWidgetProvider() {
                 R.id.widget_adaptive_button,
                 PendingIntent.getForegroundService(
                     context,
-                    2,
+                    appWidgetId * 4 + 2,
                     adaptiveIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -80,7 +81,7 @@ class NoiseControlWidget : AppWidgetProvider() {
                 R.id.widget_anc_button,
                 PendingIntent.getForegroundService(
                     context,
-                    3,
+                    appWidgetId * 4 + 3,
                     ancIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )

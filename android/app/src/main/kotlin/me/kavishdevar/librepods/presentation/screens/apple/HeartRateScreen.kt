@@ -160,7 +160,6 @@ fun HeartRateScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(topPadding))
-            relay()
 
             val healthPermissions = rememberPermissionState(HealthPermission.getWritePermission(HeartRateRecord::class))
 
@@ -281,6 +280,8 @@ fun HeartRateScreen(
                     }
                 }
             }
+
+            relay()
 
             AnimatedVisibility(visible = !healthPermissions.status.isGranted) {
                 StyledListItem(

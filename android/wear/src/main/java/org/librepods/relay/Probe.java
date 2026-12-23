@@ -3,7 +3,10 @@ package org.librepods.relay;
 import android.app.*;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.*;
 import org.librepods.updates.RelayPacket;
 import java.util.*;
@@ -14,6 +17,13 @@ public class Probe extends Service {
     static String status = "Start from your phone";
     BluetoothAdapter adapter;
     boolean advertisingNow;
+    boolean watchingAdapter;
+    final BroadcastReceiver adapterState = new BroadcastReceiver() {
+        public void onReceive(Context context, Intent intent) {
+            if (running && intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    != BluetoothAdapter.STATE_ON) fail("Watch Bluetooth was turned off");
+        }
+    };
     int bpm;
     static UUID uuid(String id) {
         return UUID.fromString("0000" + id + "-0000-1000-8000-00805f9b34fb");
@@ -56,6 +66,9 @@ public class Probe extends Service {
             if (advertiser == null) throw new IllegalStateException("Bluetooth unavailable");
             if (LiveListener.rename) BluetoothName.request(this,adapter);
             else BluetoothName.restore(this,adapter);
+            registerReceiver(adapterState,
+                new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), RECEIVER_NOT_EXPORTED);
+            watchingAdapter = true;
             server = manager.openGattServer(this, callbacks);
             hr.addDescriptor(cccd);
             BluetoothGattService service = new BluetoothGattService(uuid("180d"),
@@ -81,6 +94,7 @@ public class Probe extends Service {
     void fail(String reason) {
         running = false;
         status = reason;
+        LiveListener.stopReason = reason;
         stopSelf();
     }
 
@@ -197,6 +211,7 @@ public class Probe extends Service {
         }
         active = running = false;
         handler.removeCallbacksAndMessages(null);
+        if (watchingAdapter) { unregisterReceiver(adapterState); watchingAdapter = false; }
         try { if (advertiser != null) advertiser.stopAdvertising(advertising); }
         catch (SecurityException ignored) {}
         try { if (server != null) server.close(); }

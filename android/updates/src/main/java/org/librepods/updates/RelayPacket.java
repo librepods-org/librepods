@@ -5,7 +5,7 @@ import java.nio.ByteBuffer;
 public final class RelayPacket {
     public static final String PATH = "/relay/live/v1";
     public static final int START = 1, SAMPLE = 2, STOP = 3, PING = 4;
-    public static final long LINK_TIMEOUT = 60000, SENSOR_TIMEOUT = 120000;
+    public static final long LINK_TIMEOUT = 60000, SENSOR_TIMEOUT = 120000, MAX_SKEW = 30000;
     public final int op, bpm;
     public final long session, time;
     public final boolean rename;
@@ -32,8 +32,10 @@ public final class RelayPacket {
     public boolean fresh(long now) { return time >= now-5000 && time <= now+3000; }
     // Only a new session checks the clocks. A late packet in a running session is not clock skew.
     public boolean clockRejected(long current,long now) {
-        return op == START && session != current && !fresh(now);
+        return op == START && session != current && Math.abs(now-time) > MAX_SKEW;
     }
+    // Watch clock minus phone clock. The smallest value seen has the least delivery delay in it.
+    public long offset(long previous,long now) { return Math.min(previous, now-time); }
     public boolean validSample(long id,long previous,long now) {
         return op == SAMPLE && session == id && time > previous && fresh(now);
     }

@@ -33,6 +33,8 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 // TODO: fragile play/pause, don't refactor unless needed. userPlayedMedia and iPaused etc. probably should not be here
 object MediaController {
     private var initialVolume: Int? = null
+    private var volumeFade: Runnable? = null
+    private var fadeTarget: Int? = null
     private lateinit var audioManager: AudioManager
     var iPausedTheMedia = false
     var userPlayedTheMedia = false
@@ -75,7 +77,7 @@ object MediaController {
         }
         this.audioManager = audioManager
         this.sharedPreferences = sharedPreferences
-        this.musicPlayed = MediaController.musicPlayed
+        this.musicPlayed = musicPlayed
         Log.d("MediaController", "Initializing MediaController")
         relativeVolume = sharedPreferences.getBoolean("relative_conversation_awareness_volume", false)
         conversationAwarenessVolume = sharedPreferences.getInt("conversation_awareness_volume", (audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 0.4).toInt())
@@ -364,7 +366,8 @@ object MediaController {
     @Synchronized
     fun startSpeaking() {
         if (initialVolume == null) {
-            initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            // Mid-fade, the level being faded to is the real one.
+            initialVolume = fadeTarget ?: audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         }
 
         Log.d(
@@ -392,14 +395,18 @@ object MediaController {
         val delay = 50L
         var currentVolume = fromVolume
 
-        handler.post(object : Runnable {
+        volumeFade?.let { handler.removeCallbacks(it) }
+        fadeTarget = toVolume
+        val fade = object : Runnable {
             override fun run() {
                 if (currentVolume != toVolume) {
                     currentVolume += step
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, currentVolume, 0)
                     handler.postDelayed(this, delay)
-                }
+                } else fadeTarget = null
             }
-        })
+        }
+        volumeFade = fade
+        handler.post(fade)
     }
 }

@@ -126,7 +126,7 @@ fun AppSettingsScreen(
 
             if (!BuildConfig.PLAY_BUILD) {
                 StyledListItem(
-                    contentText = "Phone and watch updates",
+                    contentText = stringResource(R.string.relay_updates),
                     onClick = {
                         context.startActivity(Intent().setClassName(
                             context, "org.librepods.updates.UpdateActivity"
