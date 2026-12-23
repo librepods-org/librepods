@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -46,6 +47,7 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.data.apple.BuddyState
@@ -114,7 +116,7 @@ fun HeartRateScreen(
                 }
                 if (design.system == DesignSystem.Material) {
                     FilledTonalIconToggleButton(
-                        checked = state.hrmState == BuddyState.ACTIVE,
+                        checked = state.hrmState != BuddyState.INACTIVE,
                         onCheckedChange = { if (it) startHr() else stopHr() },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -185,6 +187,12 @@ fun HeartRateScreen(
                     }
 
                     BuddyState.ACTIVE -> {
+                        val readingAt = state.currentHeartRate?.timestamp?.toEpochMilliseconds() ?: 0L
+                        val signalLost by produceState(false, readingAt) {
+                            value = false
+                            delay((readingAt + 5000 - System.currentTimeMillis()).coerceIn(0L, 5000L))
+                            value = true
+                        }
                         StyledListItem(
                             onClick = null,
                             content = {
@@ -243,7 +251,9 @@ fun HeartRateScreen(
                                 )
 
                                 Text(
-                                    text = timeString,
+                                    text = if (signalLost)
+                                        stringResource(R.string.heart_rate_signal_lost, timeString)
+                                    else timeString,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             },

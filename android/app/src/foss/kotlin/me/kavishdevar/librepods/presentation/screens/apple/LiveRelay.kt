@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
+import org.librepods.updates.Readings
 import org.librepods.updates.RelayPacket
 import org.librepods.updates.RelayPacket.*
 import kotlin.random.Random
@@ -52,8 +53,8 @@ internal object LiveRelay {
             try {
                 val started = elapsedRealtime()
                 var lastReply = started
-                var lastReading = started
                 var previous = device.state.value.currentHeartRate?.timestamp?.toEpochMilliseconds() ?: 0L
+                val readings = Readings(previous,started)
                 var nextPing = 0L
                 var nextSensorRetry = started + 15000L
                 var ready = false
@@ -65,14 +66,17 @@ internal object LiveRelay {
                     val now = elapsedRealtime()
                     if (now - started >= 4*3600000L) { end = "Four-hour limit reached"; break }
                     if (now - lastReply >= LINK_TIMEOUT) { end = "Watch unavailable. Check both app versions."; break }
-                    if (now - lastReading >= SENSOR_TIMEOUT) { end = "No fresh AirPods readings for two minutes"; break }
-                    if (now >= nextSensorRetry && now - lastReading >= 15000L &&
+                    if (readings.quietFor(now) >= SENSOR_TIMEOUT) { end = "No fresh AirPods readings for two minutes"; break }
+                    if (now >= nextSensorRetry && readings.quietFor(now) >= 15000L &&
                         device.connectionState.value == ConnectionState.CONNECTED) {
                         nextSensorRetry = now + 15000L
-                        runCatching { device.startHr() }
+                        val inactive = device.state.value.hrmState == BuddyState.INACTIVE
+                        if (runCatching { device.startHr() }.getOrDefault(false) && inactive) ownsHr = true
                     }
                     val sample = device.state.value.currentHeartRate
                     val stamp = sample?.timestamp?.toEpochMilliseconds() ?: 0L
+                    // Count readings as they arrive, even while the watch cannot take them yet.
+                    if (sample != null) readings.observe(stamp,sample.bpm,now)
                     val fresh = sample != null && sample.bpm in 1..255 && stamp > previous &&
                         System.currentTimeMillis()-stamp in 0L..3000L
                     if (ready && !fresh && now < nextPing) { delay(220); continue }
@@ -81,7 +85,6 @@ internal object LiveRelay {
                             !ready -> send(START)
                             fresh -> {
                                 previous = stamp
-                                lastReading = now
                                 send(SAMPLE,stamp,checkNotNull(sample).bpm)
                             }
                             else -> send(PING)
@@ -113,7 +116,8 @@ internal object LiveRelay {
             catch (e: Exception) { end = "Could not start relay. Reconnect your AirPods." }
             finally {
                 status.value = "Stopping…"
-                if (ownsHr) runCatching { device.stopHr() }
+                // Leave monitoring on if the heart rate alert still needs it.
+                if (ownsHr && !device.settings.value.hrmAlertEnabled) runCatching { device.stopHr() }
                 if (peer != null && runCatching { send(STOP) }.isFailure)
                     end += " • Stop unconfirmed. Watch times out after 60 seconds."
                 status.value = end

@@ -1178,14 +1178,7 @@ class AACPManager(private val device: AppleDevice) {
                         }
 
                         val heartRate = payload[1].toInt() and 0xFF
-
-                        if (device.state.value.hrmState != BuddyState.ACTIVE) {
-                            device.updateState {
-                                it.copy(
-                                    hrmState = BuddyState.ACTIVE
-                                )
-                            }
-                        }
+                        if (heartRate == 0) return
 
                         Log.i(
                             TAG,
@@ -1199,6 +1192,7 @@ class AACPManager(private val device: AppleDevice) {
 
                         device.updateState {
                             it.copy(
+                                hrmState = BuddyState.ACTIVE,
                                 currentHeartRate = heartRateSample
                             )
                         }

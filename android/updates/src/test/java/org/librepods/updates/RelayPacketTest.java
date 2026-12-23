@@ -23,6 +23,18 @@ public class RelayPacketTest {
         assertFalse(p.validSample(42,0,13001));
         assertFalse(p.validSample(42,0,4999));
     }
+    @Test public void delayedSampleIsDroppedWithoutEndingSession() {
+        RelayPacket p = new RelayPacket(SAMPLE,42,1000,90,false);
+        assertFalse(p.clockRejected(42,9000));
+        assertFalse(p.validSample(42,0,9000));
+    }
+    @Test public void onlyNewSessionsCheckClocks() {
+        assertTrue(new RelayPacket(START,42,1000,0,false).clockRejected(0,9000));
+        assertFalse(new RelayPacket(START,42,8000,0,false).clockRejected(0,9000));
+        assertFalse(new RelayPacket(START,42,1000,0,false).clockRejected(42,9000));
+        assertFalse(new RelayPacket(SAMPLE,42,1000,90,false).clockRejected(42,9000));
+        assertFalse(new RelayPacket(PING,42,1000,0,false).clockRejected(42,9000));
+    }
     @Test(expected=IllegalArgumentException.class) public void malformed() { decode(new byte[17]); }
     @Test(expected=IllegalArgumentException.class) public void zero() { new RelayPacket(SAMPLE,1,5,0,false); }
     @Test(expected=IllegalStateException.class) public void noSyntheticBpm() {

@@ -1,6 +1,14 @@
 package me.kavishdevar.librepods.services
 
 import android.Manifest
+import kotlinx.coroutines.job
+import me.kavishdevar.librepods.core.data.heartrate.HeartRateBatcher
+import me.kavishdevar.librepods.core.data.heartrate.HeartRateAlertGate
+import me.kavishdevar.librepods.core.data.apple.BuddyState
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -394,7 +402,17 @@ class LibrePodsService: Service() {
                     )
 
                     if (device.settings.value.hrmAlertEnabled) {
-                        device.startHr()
+                        val connected = withTimeoutOrNull(30.seconds) {
+                            device.connectionState.first { it == ConnectionState.CONNECTED }
+                        }
+                        if (connected != null) {
+                            // Init packets are sent twice, three seconds apart. Wait for both.
+                            delay(4.seconds)
+                            if (device.settings.value.hrmAlertEnabled &&
+                                device.state.value.hrmState == BuddyState.INACTIVE) {
+                                device.startHr()
+                            }
+                        }
                     }
                 }
             }
@@ -618,6 +636,14 @@ class LibrePodsService: Service() {
         serviceCoroutineScope.launch {
             var previousState = device.state.value
 
+            val alertGate = HeartRateAlertGate()
+            val batch = HeartRateBatcher()
+            var idleFlush: Job? = null
+            // When the service stops, write whatever is still waiting.
+            coroutineContext.job.invokeOnCompletion {
+                writeHeartRateBatch(batch.drain(), device.state.value.heartRateInterval)
+            }
+
             device.state.collect { state ->
                 val deviceSettings = device.settings.value
 
@@ -627,6 +653,37 @@ class LibrePodsService: Service() {
                     }
                     if (appDataRepository.state.value.firstSuccessfulConnectionTime == null) {
                         appDataRepository.updateState { it.copy(firstSuccessfulConnectionTime = System.currentTimeMillis()) }
+                    }
+                }
+
+                if (state.currentHeartRate?.timestamp != previousState.currentHeartRate?.timestamp) {
+                    state.currentHeartRate?.let { heartRateSample ->
+                        Log.i(
+                            TAG,
+                            "current heart rate changed from device ${device.macAddress.toRedactedString()}"
+                        )
+                        Log.d(
+                            TAG,
+                            "current heart rate: ${heartRateSample.bpm} bpm, timestamp: ${heartRateSample.timestamp.toJavaInstant()}. processing."
+                        )
+
+                        val high = alertGate.shouldAlert(
+                            heartRateSample.timestamp.toEpochMilliseconds(),
+                            heartRateSample.bpm,
+                            deviceSettings.hrmAlertThreshold
+                        )
+                        processHeartRateSample(
+                            heartRateSample = heartRateSample,
+                            alert = high && deviceSettings.hrmAlertEnabled
+                        )
+
+                        val interval = state.heartRateInterval
+                        writeHeartRateBatch(batch.add(heartRateSample), interval)
+                        idleFlush?.cancel()
+                        idleFlush = launch {
+                            delay(10.seconds)
+                            writeHeartRateBatch(batch.drain(), interval)
+                        }
                     }
                 }
 
@@ -842,25 +899,6 @@ class LibrePodsService: Service() {
                             6, 7, 8, 9 -> {
                                 MediaController.stopSpeaking()
                             }
-                        }
-                    }
-
-                    state.currentHeartRate?.timestamp != previousState.currentHeartRate?.timestamp -> {
-                        state.currentHeartRate?.let { heartRateSample ->
-                            Log.i(
-                                TAG,
-                                "current heart rate changed from device ${device.macAddress.toRedactedString()}"
-                            )
-                            Log.d(
-                                TAG,
-                                "current heart rate: ${heartRateSample.bpm} bpm, timestamp: ${heartRateSample.timestamp.toJavaInstant()}. processing."
-                            )
-
-                            processHeartRateSample(
-                                heartRateSample = heartRateSample,
-                                interval = state.heartRateInterval,
-                                alertThreshold = deviceSettings.hrmAlertThreshold
-                            )
                         }
                     }
 
@@ -1372,7 +1410,7 @@ class LibrePodsService: Service() {
         }
     }
 
-    private fun processHeartRateSample(heartRateSample: HeartRateSample, interval: Duration, alertThreshold: Int) {
+    private fun processHeartRateSample(heartRateSample: HeartRateSample, alert: Boolean) {
         CoroutineScope(Dispatchers.IO).launch {
             Log.d(TAG, "inserting to local db")
             heartRateRepository.insert(heartRateSample)
@@ -1381,7 +1419,7 @@ class LibrePodsService: Service() {
         CoroutineScope(Dispatchers.Default).launch {
             val notificationManager = getSystemService(NotificationManager::class.java)
 
-            if (heartRateSample.bpm > alertThreshold) {
+            if (alert) {
                 val notification = NotificationCompat.Builder(this@LibrePodsService, "hrm_alert")
                     .setSmallIcon(R.drawable.ic_pulse_alert)
                     .setContentTitle(getString(R.string.high_heart_rate))
@@ -1393,6 +1431,8 @@ class LibrePodsService: Service() {
                     )
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setTimeoutAfter(10_000)
                     .build()
 
                 notificationManager.notify(999, notification)
@@ -1402,42 +1442,43 @@ class LibrePodsService: Service() {
                 }
             }
         }
+    }
 
+    private fun writeHeartRateBatch(samples: List<HeartRateSample>, interval: Duration) {
+        if (samples.isEmpty()) return
         CoroutineScope(Dispatchers.IO).launch {
-            if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) >= 7) {
-                if (checkSelfPermission(HealthPermission.getWritePermission(HeartRateRecord::class)) != PackageManager.PERMISSION_GRANTED) return@launch
-                val healthConnectHeartRateSample = HeartRateRecord.Sample(
-                    time = heartRateSample.timestamp.toJavaInstant(),
-                    beatsPerMinute = heartRateSample.bpm.toLong()
-                )
-
-                val zoneOffset =
-                    ZoneOffset.systemDefault().rules.getOffset(heartRateSample.timestamp.toJavaInstant())
-
-                val heartRateRecord = HeartRateRecord(
-                    startTime = (heartRateSample.timestamp - interval).toJavaInstant(),
-                    endTime = heartRateSample.timestamp.toJavaInstant(),
-                    startZoneOffset = zoneOffset,
-                    endZoneOffset = zoneOffset,
-                    samples = listOf(healthConnectHeartRateSample),
+            if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) < 7) {
+                Log.d(TAG, "U SDK Extension <7")
+                return@launch
+            }
+            if (checkSelfPermission(HealthPermission.getWritePermission(HeartRateRecord::class)) != PackageManager.PERMISSION_GRANTED) return@launch
+            val client = healthConnectClient
+            if (client == null) {
+                Log.w(TAG, "Health Connect client not available")
+                return@launch
+            }
+            try {
+                val first = samples.first().timestamp
+                val last = samples.last().timestamp
+                val rules = ZoneOffset.systemDefault().rules
+                val record = HeartRateRecord(
+                    startTime = (first - interval).toJavaInstant(),
+                    endTime = last.toJavaInstant(),
+                    startZoneOffset = rules.getOffset(first.toJavaInstant()),
+                    endZoneOffset = rules.getOffset(last.toJavaInstant()),
+                    samples = samples.map {
+                        HeartRateRecord.Sample(
+                            time = it.timestamp.toJavaInstant(),
+                            beatsPerMinute = it.bpm.toLong()
+                        )
+                    },
                     metadata = androidx.health.connect.client.records.metadata.Metadata.autoRecorded(
                         device = androidx.health.connect.client.records.metadata.Device(type = androidx.health.connect.client.records.metadata.Device.TYPE_HEARABLE)
                     )
                 )
-
-                if (healthConnectClient != null) {
-                    CoroutineScope(Dispatchers.IO).launch {
-                        try {
-                            healthConnectClient!!.insertRecords(listOf(heartRateRecord))
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error inserting heart rate record", e)
-                        }
-                    }
-                } else {
-                    Log.w(TAG, "Health Connect client not available")
-                }
-            } else {
-                Log.d(TAG, "U SDK Extension <7")
+                client.insertRecords(listOf(record))
+            } catch (e: Exception) {
+                Log.e(TAG, "Error inserting heart rate record", e)
             }
         }
     }

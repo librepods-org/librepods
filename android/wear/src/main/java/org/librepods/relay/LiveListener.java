@@ -50,6 +50,8 @@ public final class LiveListener extends WatchDelivery {
             c.checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE) != 0) return false;
         try {
             starting = true;
+            // Time spent waiting for the user to tap Start is not a sensor outage.
+            lastReading = SystemClock.elapsedRealtime();
             c.startForegroundService(new Intent(c,Probe.class));
             return true;
         } catch (RuntimeException denied) {
@@ -64,7 +66,7 @@ public final class LiveListener extends WatchDelivery {
             if (packet.session == session && node.equals(owner)) stop(c);
             return "END Stopped";
         }
-        if (!packet.fresh(System.currentTimeMillis())) return "END Check phone and watch clocks";
+        if (packet.clockRejected(session,System.currentTimeMillis())) return "END Check phone and watch clocks";
         if (packet.op == START && session != packet.session) {
             if (pending() || service != null) return "END Watch busy. Stop the previous relay.";
             session = packet.session;

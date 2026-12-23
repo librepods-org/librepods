@@ -348,6 +348,7 @@
     <string name="call_rejected">Call rejected</string>
     <string name="call_accepted">Call accepted</string>
     <string name="waiting_ellipsis">Waiting…</string>
+    <string name="heart_rate_signal_lost">Signal lost • last reading %1$s</string>
     <string name="service_running">Service Running</string>
     <string name="foreground_notification_description">Useless notification, disable it by clicking on it.</string>
     <string name="foreground_service_status">Foreground Service Status</string>

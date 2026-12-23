@@ -30,6 +30,10 @@ public final class RelayPacket {
         return new RelayPacket(b.get(),b.getLong(),b.getLong(),b.get() & 255,b.get() == 1);
     }
     public boolean fresh(long now) { return time >= now-5000 && time <= now+3000; }
+    // Only a new session checks the clocks. A late packet in a running session is not clock skew.
+    public boolean clockRejected(long current,long now) {
+        return op == START && session != current && !fresh(now);
+    }
     public boolean validSample(long id,long previous,long now) {
         return op == SAMPLE && session == id && time > previous && fresh(now);
     }
