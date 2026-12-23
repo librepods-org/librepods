@@ -1,3 +1,5 @@
+<p align="center"><img src="imgs/relay.svg" width="270" alt="An earbud connected to a heart by a pulse line"></p>
+
 # LibrePods Relay
 
 Use AirPods Pro 3 heart rate in Strava on an Android phone while Fitbit records wrist heart rate independently on a Pixel Watch 2. Music and GPS stay on the phone. The watch acts as a Bluetooth Low Energy (BLE) heart-rate sensor.
@@ -17,10 +19,18 @@ Pixel Watch 2 wrist sensor → Fitbit
 
 1. Choose the newest **relay** release numbered **1004 or higher**. Download `phone.apk` and `watch.apk` from the same release. Versions 1002 and 1003 broadcast simulated readings.
 2. Install `phone.apk` on your Android phone. If you also have upstream LibrePods, stop it before connecting the fork to your AirPods.
-3. Install `watch.apk` on the paired Wear OS watch. For a first install, use [wireless ADB](https://developer.android.com/training/wearables/get-started/debugging). Once connected, run `adb devices -l` and then `adb -s WATCH_SERIAL install -r watch.apk` with the watch's serial from that list. Turn off wireless debugging afterward.
+3. Install the watch APK using the [phone-only steps](#install-from-an-android-phone) below or [wireless ADB](https://developer.android.com/training/wearables/get-started/debugging) on a computer. For the computer route, run `adb devices -l` and then `adb -s WATCH_SERIAL install -r watch.apk` with the watch's serial from that list. Turn off wireless debugging afterward.
 4. Open **LibrePods Relay** on both devices. Allow Nearby devices when prompted. On the phone, open the device list, then **Settings → Phone and watch updates → Check watch connection**. Look for matching versions.
 
 The relay uses Google Play services on both devices. It does not need root or a second phone.
+
+### Install from an Android phone
+
+For a first install or recovery, start with the signed phone release (1008 or newer). The watch has no companion receiver until the app is installed.
+
+1. Open **Settings → Phone and watch updates → First install or recovery** in LibrePods Relay. Tap **Save watch APK** and choose **Downloads**. Wait for the verified filename.
+2. Tap **Open or get Wear Installer 2**. This separate [Android installer](https://play.google.com/store/apps/details?id=org.freepoc.wearinstaller2) uses wireless debugging. Use a trusted Wi-Fi network and [pair your phone with the watch](https://freepoc.org/wear-installer-2-help-page/). Pairing the watch with a PC does not pair it with this app.
+3. In Wear Installer 2 choose **Custom APK** and pick the saved `LibrePods-watch-N.apk`. Confirm the installation, then turn off wireless debugging.
 
 ## Start a workout
 
@@ -50,7 +60,7 @@ The phone retries an interrupted link. The relay stops after 60 seconds without 
 
 ## Updates and development
 
-The phone checks GitHub daily over Wi-Fi by default. Open **Settings → Phone and watch updates** to change this or choose **Download both / resend watch**. Confirm installation on each device. The watch does not poll GitHub.
+The phone checks GitHub daily over Wi-Fi by default. In **Settings → Phone and watch updates**, tap **Download and send to watch**. Once the transfer completes, tap **Open installer on watch** and confirm on the watch. If the watch is running a version before 1008, open **LibrePods Relay → Updates → Install** on the watch for this upgrade. Confirm any phone update separately. Use **Check watch connection** to verify both installed versions.
 
 - [Watch setup and behavior](android/wear/README.md)
 - [Updates and release signing](android/updates/README.md)

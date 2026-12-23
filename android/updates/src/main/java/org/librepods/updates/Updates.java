@@ -67,4 +67,25 @@ final class Updates {
         return (best == current ? "Phone up to date" : "Phone ready to install") +
             " • Watch " + best + " queued. Open Updates on watch.";
     }
+
+    // First install has no watch-side receiver. Fetch the phone's exact signed pair.
+    static synchronized void exportWatch(Context c, android.net.Uri destination) throws Exception {
+        if (Packages.watch(c)) throw new IOException("Phone only");
+        long code = Packages.installed(c);
+        String base = BASE + "relay-" + code + "/";
+        String hash;
+        try (InputStream in = open(base + "checksums.json")) {
+            hash = new JSONObject(new String(in.readAllBytes(), "UTF-8")).getString("watch.apk");
+        }
+        File tmp = File.createTempFile("watch-", ".apk", c.getCacheDir());
+        try {
+            try (InputStream in = open(base + "watch.apk")) {
+                Packages.writeVerified(c,in,tmp,true,code,hash);
+            }
+            try (OutputStream out = c.getContentResolver().openOutputStream(destination,"wt")) {
+                if (out == null) throw new IOException("Choose Downloads and try again.");
+                Files.copy(tmp.toPath(),out);
+            }
+        } finally { tmp.delete(); }
+    }
 }

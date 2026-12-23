@@ -3,7 +3,11 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <application android:label="LibrePods Relay" tools:replace="android:label">
+    <queries>
+        <package android:name="org.freepoc.wearinstaller2" />
+    </queries>
+    <application android:label="LibrePods Relay" android:icon="@mipmap/relay_launcher"
+        android:roundIcon="@mipmap/relay_launcher" tools:replace="android:label,android:icon,android:roundIcon">
         <service android:name="org.librepods.updates.CheckJob"
             android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
     </application>

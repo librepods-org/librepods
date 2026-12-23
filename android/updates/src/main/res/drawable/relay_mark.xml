@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1170" android:viewportHeight="1170">
+    <group android:translateX="585" android:translateY="585">
+        <path android:pathData="M-113,0 H-80 L-61,-34 L-34,27 L0,-104 L30,90 L62,0 H113"
+            android:strokeWidth="32" android:strokeLineJoin="round" android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:startX="-165" android:endX="165" android:startY="0" android:endY="0"
+                    android:startColor="#204DD8" android:centerColor="#994B99" android:endColor="#FF475D"/>
+            </aapt:attr>
+        </path>
+        <group android:translateX="-226">
+        <path android:fillType="evenOdd" android:fillColor="#204DD8" android:pathData="M-129,0 A129,129 0,1 0,129,0 A129,129 0,1 0,-129,0 Z"/>
+        <path android:fillType="evenOdd" android:fillColor="#FFFFFF" android:pathData="M-48,60 V-11 C-48,-54 -31,-76 -4,-76 C16,-76 33,-63 39,-44 L20,1 Q2,6 -10,-4 L-6,-11 Q-6,-17 -12,-13 Q-18,-7 -17,5 V60 Z M-48,66 H-17 Q-19,76 -29,76 H-36 Q-46,76 -48,66 Z M46,-46 Q72,-37 68,-19 L58,4 Q48,17 24,7 Z M-35,-45 Q-42,-32 -42,-19 C-42,-11 -30,-10 -29,-18 Q-28,-29 -23,-39 C-19,-48 -30,-53 -35,-45 Z"/>
+    </group>
+        <group android:translateX="226">
+        <path android:fillType="evenOdd" android:fillColor="#FF475D" android:pathData="M-129,0 A129,129 0,1 0,129,0 A129,129 0,1 0,-129,0 Z"/>
+        <path android:fillType="evenOdd" android:fillColor="#FFFFFF" android:pathData="M0,70 C-28,52 -71,16 -71,-16 C-71,-59 -24,-72 0,-35 C24,-72 71,-59 71,-16 C71,16 28,52 0,70 Z"/>
+    </group>
+    </group>
+</vector>

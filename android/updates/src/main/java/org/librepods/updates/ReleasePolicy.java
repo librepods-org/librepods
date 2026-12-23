@@ -1,6 +1,10 @@
 package org.librepods.updates;
 
 final class ReleasePolicy {
+    // Older watch builds report versions but have no browsable update screen.
+    static boolean canOpenInstaller(long installed, long ready, long queued) {
+        return installed >= 1008 && ready > installed && ready >= queued;
+    }
     static String status(long phone, long watch, long ready) {
         String result = "Watch replied • version " + watch;
         if (ready > watch) return result + "\nUpdate " + ready + " verified. Tap Updates on your watch.";

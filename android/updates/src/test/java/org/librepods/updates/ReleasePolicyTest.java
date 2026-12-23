@@ -3,6 +3,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ReleasePolicyTest {
+    @Test public void openOnlyWhenWatchSupportsItAndLatestTransferIsVerified() {
+        assertFalse(ReleasePolicy.canOpenInstaller(1007,1008,1008));
+        assertFalse(ReleasePolicy.canOpenInstaller(1008,0,1009));
+        assertFalse(ReleasePolicy.canOpenInstaller(1008,1008,1008));
+        assertFalse(ReleasePolicy.canOpenInstaller(1008,1009,1010));
+        assertTrue(ReleasePolicy.canOpenInstaller(1008,1009,1009));
+        assertTrue(ReleasePolicy.canOpenInstaller(1009,1010,0));
+    }
     @Test public void transferOnlyWhenNeededOrRequested() {
         assertFalse(ReleasePolicy.shouldTransfer(10,10,0,false));
         assertFalse(ReleasePolicy.shouldTransfer(10,11,11,false));

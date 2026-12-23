@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <application android:label="LibrePods Relay" android:allowBackup="false"
+        android:icon="@mipmap/relay_launcher" android:roundIcon="@mipmap/relay_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
         <service android:name=".LiveListener" android:exported="true">
@@ -27,6 +28,16 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <!-- This route only opens the confirmation screen. No APK URI is accepted. -->
+        <activity android:name="org.librepods.updates.UpdateActivity" android:exported="true"
+            xmlns:tools="http://schemas.android.com/tools" tools:replace="android:exported">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="librepodsrelay" android:host="watch" android:path="/updates"/>
             </intent-filter>
         </activity>
         <service android:name=".Probe" android:foregroundServiceType="connectedDevice" android:exported="false"/>

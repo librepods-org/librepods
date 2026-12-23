@@ -91,11 +91,11 @@ public final class UpdateActivity extends Activity {
         });
         parent.addView(b,wide(4));
     }
-    void checkWatch(Button ping) {
+    void checkWatch(Button ping,boolean openInstaller) {
         ping.setEnabled(false);
         watchStatus.setText("Waiting for watch…");
         new Thread(() -> {
-            String result = WatchCheck.run(getApplicationContext());
+            String result = WatchCheck.run(getApplicationContext(),openInstaller);
             runOnUiThread(() -> {
                 watchStatus.setText(result);
                 ping.setEnabled(true);
@@ -121,32 +121,41 @@ public final class UpdateActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = watch ? getResources().getDisplayMetrics().widthPixels / 10 : dp(16);
         box.setPadding(pad,watch ? pad * 2 : pad,pad,watch ? pad * 3 : pad);
+        if (!watch) {
+            ImageView logo = new ImageView(this);
+            logo.setImageResource(R.drawable.relay_wordmark);
+            logo.setImportantForAccessibility(ImageView.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            box.addView(logo,new LinearLayout.LayoutParams(-1,dp(62)));
+        }
         TextView title = text(box,watch ? "Watch updates" : "Watch setup and updates",watch ? 16 : 26);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         text(box,"Installed version " + Packages.installed(this),watch ? 12 : 14);
         if (!watch) {
-            LinearLayout setup = card("Set up your watch");
-            text(setup,"1. Tap Download and send to watch.\n2. Tap Install phone update if one is ready.\n"
-                + "3. On the watch, open LibrePods Relay, then Updates, then Install.\n"
-                + "4. Check the connection. The versions should match.\n\n"
-                + "First time on the watch? The app has to be installed with ADB.",14);
-            button(setup,"Open watch install guide",() -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://github.com/MenachemErps/librepods#install-the-pair")));
-                } catch (ActivityNotFoundException ex) { state.setText("No browser found"); }
-            });
-            LinearLayout link = card("Watch");
-            watchStatus = text(link,"Not checked yet",14);
+            LinearLayout link = card("Paired watch");
+            watchStatus = text(link,"Check the installed version or set up a new watch below.",14);
             Button ping = button(link,"Check watch connection",() -> {});
-            ping.setOnClickListener(v -> checkWatch(ping));
+            ping.setOnClickListener(v -> checkWatch(ping,false));
         }
         LinearLayout updates = card(watch ? "Update" : "Updates");
         state = text(updates,"",watch ? 13 : 14);
         if (watch) check = button(updates,"Install",this::install);
         else {
+            text(updates,"Send the update first. Once it arrives, open the installer and confirm on your watch.",14);
             check = button(updates,"Download and send to watch",this::download);
+            Button open = button(updates,"Open installer on watch",() -> {});
+            open.setOnClickListener(v -> checkWatch(open,true));
             button(updates,"Install phone update",this::install);
+            LinearLayout setup = card("First install or recovery");
+            text(setup,"No computer needed. Save the signed watch app in Downloads. "
+                + "Use Wear Installer 2, a separate phone app, to install it.",14);
+            exportStatus = text(setup,"",14);
+            save = button(setup,"Save watch APK",this::chooseDestination);
+            text(setup,"On the same Wi-Fi, enable Wireless debugging on the watch. "
+                + "In Wear Installer 2, pair the watch and select Custom APK. Choose the file you saved. "
+                + "Turn off Wireless debugging afterward.",14);
+            button(setup,"Open or get Wear Installer 2",this::openHelper);
+            button(setup,"Open watch install guide",() -> browse("https://github.com/MenachemErps/librepods#install-the-pair"));
+            button(setup,"Pairing instructions",() -> browse("https://freepoc.org/wear-installer-2-help-page/"));
             LinearLayout automatic = card("Automatic");
             option(automatic,"Daily Wi-Fi check","auto");
             option(automatic,"Download and send to watch","download");
@@ -161,6 +170,51 @@ public final class UpdateActivity extends Activity {
     protected void onDestroy() {
         Packages.prefs(this).unregisterOnSharedPreferenceChangeListener(listener);
         super.onDestroy();
+    }
+    private static final int SAVE_APK = 457;
+    private Button save;
+    private TextView exportStatus;
+    private String filename() { return "LibrePods-watch-" + Packages.installed(this) + ".apk"; }
+    private void chooseDestination() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/vnd.android.package-archive")
+                .putExtra(Intent.EXTRA_TITLE,filename()),SAVE_APK);
+        } catch (ActivityNotFoundException e) {
+            browse("https://github.com/MenachemErps/librepods/releases/tag/relay-" + Packages.installed(this));
+        }
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if (watch || request != SAVE_APK || result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        save.setEnabled(false);
+        exportStatus.setText("Downloading and checking the signature…");
+        new Thread(() -> {
+            String message;
+            try {
+                Updates.exportWatch(getApplicationContext(),uri);
+                message = "Verified and saved " + filename() + ". Choose it under Custom APK.";
+            } catch (Exception ex) {
+                message = "Could not save a verified APK. Retry with an internet connection and choose Downloads.";
+            }
+            String resultText = message;
+            runOnUiThread(() -> { save.setEnabled(true); exportStatus.setText(resultText); });
+        }).start();
+    }
+    private void browse(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }
+        catch (ActivityNotFoundException e) { exportStatus.setText(url); }
+    }
+    private void openHelper() {
+        String id = "org.freepoc.wearinstaller2";
+        Intent launch = getPackageManager().getLaunchIntentForPackage(id);
+        if (launch != null) {
+            try { startActivity(launch); return; }
+            catch (ActivityNotFoundException ignored) {}
+        }
+        browse("https://play.google.com/store/apps/details?id=" + id);
     }
     void download() {
         check.setEnabled(false);

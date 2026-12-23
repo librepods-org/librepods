@@ -18,10 +18,16 @@ asset does not establish delivery. Tap Check watch connection on the phone
 to request the installed and verified pending version numbers directly from
 the watch. This runs only on demand. Matching versions confirm the companion
 link. They say nothing about Strava or the watch's Bluetooth broadcast.
-For a missed transfer, tap Download both /
-resend watch on the phone, even after updating it. The watch never polls GitHub.
-If Wear OS has no installer or no unknown-source settings, use wireless ADB
-with the signed watch.apk from that release. This is a hardware test requirement.
+For a missed transfer, tap **Download and send to watch** again. The watch never
+polls GitHub. From watch build 1008, **Open installer on watch** asks the verified
+companion to open its update screen when a newer verified APK is ready.
+The deep link opens only the screen. No external APK URI is accepted and the
+wearer confirms the installation. Older versions require opening Updates manually.
+
+For first installation or recovery, **Save watch APK** downloads the watch
+APK corresponding to the installed phone version, verifies its SHA-256, package,
+certificate, version and watch feature, and exports it to a user-chosen location.
+See the [phone-only installation steps](../../README.md#install-from-an-android-phone).
 
 ## Publishing
 

@@ -39,24 +39,27 @@ final class Packages {
         File dest = file(c, watch);
         File tmp = File.createTempFile("relay", ".apk", c.getCacheDir());
         try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            try (OutputStream out = new FileOutputStream(tmp)) {
-                byte[] buffer = new byte[65536];
-                long size = 0;
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    size += n;
-                    if (size > (watch ? 24L : 200L)*1024*1024) throw new IOException("APK too large");
-                    out.write(buffer,0,n);
-                    md.update(buffer,0,n);
-                }
-            }
-            StringBuilder digest = new StringBuilder();
-            for (byte b : md.digest()) digest.append(String.format("%02x", b & 255));
-            if (!hash.equals(digest.toString()) ||
-                !ReleasePolicy.accept(installed(c),code,verify(c,tmp,watch),watch && !watch(c)))
-                throw new IOException("Integrity or version check failed");
+            writeVerified(c,in,tmp,watch,code,hash);
             if (!tmp.renameTo(dest)) throw new IOException("Could not save APK");
         } finally { tmp.delete(); }
+    }
+    static void writeVerified(Context c, InputStream in, File tmp, boolean watch, long code, String hash) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (OutputStream out = new FileOutputStream(tmp)) {
+            byte[] buffer = new byte[65536];
+            long size = 0;
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                size += n;
+                if (size > (watch ? 24L : 200L)*1024*1024) throw new IOException("APK too large");
+                out.write(buffer,0,n);
+                md.update(buffer,0,n);
+            }
+        }
+        StringBuilder digest = new StringBuilder();
+        for (byte b : md.digest()) digest.append(String.format("%02x", b & 255));
+        if (!hash.equals(digest.toString()) ||
+            !ReleasePolicy.accept(installed(c),code,verify(c,tmp,watch),watch && !watch(c)))
+            throw new IOException("Integrity or version check failed");
     }
 }
