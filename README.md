@@ -4,7 +4,7 @@ Use AirPods Pro 3 heart rate in Strava on an Android phone while Fitbit records 
 
 This is an independent fork of [LibrePods](https://github.com/librepods-org/librepods). The relay is experimental.
 
-**[Download signed releases](https://github.com/MenachemErps/librepods/releases)** · [First live release](https://github.com/MenachemErps/librepods/releases/tag/relay-1004) · [Build and test](AGENTS.md)
+**[Download the latest signed release](https://github.com/MenachemErps/librepods/releases/latest)** · [First live release](https://github.com/MenachemErps/librepods/releases/tag/relay-1004) · [Build and test](AGENTS.md)
 
 ```text
 AirPods Pro 3 → LibrePods Relay on phone → Wear OS companion → Strava on phone

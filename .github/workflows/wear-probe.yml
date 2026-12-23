@@ -2,7 +2,7 @@ name: Wear HR probe
 on:
   workflow_dispatch:
   push:
-    branches: [feature/wear-heart-rate-relay]
+    branches: [main]
     paths: ['android/wear/**', '.github/workflows/wear-probe.yml']
 permissions:
   contents: read

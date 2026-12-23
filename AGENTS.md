@@ -1,6 +1,6 @@
 # Working on LibrePods Relay
 
-This guide applies across the repository. The default branch is `feature/wear-heart-rate-relay` in `MenachemErps/librepods`. The upstream project is `librepods-org/librepods`. Check the current branch, remote and working tree before editing. Preserve unrelated work.
+This guide applies across the repository. The default branch is `main` in `MenachemErps/librepods`. The upstream project is `librepods-org/librepods`. Check the current branch, remote and working tree before editing. Preserve unrelated work.
 
 ## Product behavior
 
@@ -50,7 +50,7 @@ Report automated builds, device observations and untested behavior separately. A
 
 ## Publishing
 
-- Android or release-workflow changes pushed to the default branch can publish signed prereleases automatically. Confirm the intended scope before pushing. Root README and AGENTS edits alone do not trigger that workflow.
+- Android or release-workflow changes pushed to the default branch can publish signed releases marked Latest automatically. Confirm the intended scope before pushing. Root README and AGENTS edits alone do not trigger that workflow.
 - Keep both APKs on application ID `org.librepods.menachemerps`, with matching certificates and increasing version codes. Signing material belongs in encrypted Actions secrets. Never print or commit it.
 - The [Relay releases workflow](.github/workflows/relay-release.yml) publishes `phone.apk`, `watch.apk` and `checksums.json` under `relay-N`. Verify both published checksums, signing certificates, device targets and version codes before recommending an update. Use signed release assets for installs.
 - Update the user guide and release notes when controls or installation steps change. Preserve upstream licensing, acknowledgments and trademark notices.

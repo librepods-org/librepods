@@ -25,7 +25,7 @@ with the signed watch.apk from that release. This is a hardware test requirement
 
 ## Publishing
 
-The relay-release workflow builds the pair on Android changes to the feature
+The relay-release workflow builds the pair on Android changes to the default
 branch. Protect access to workflows before enabling signing. Configure the fork's
 Actions secrets RELAY_KEYSTORE_BASE64 (base64 PKCS12, alias relay) and
 RELAY_STORE_PASSWORD (store and key share this password). Back up the key and
