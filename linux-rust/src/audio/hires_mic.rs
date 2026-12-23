@@ -998,32 +998,35 @@ fn recreate_mic(description: &str) -> MicState {
 /// now rather than at the first connection, which may well happen in the
 /// middle of a call. Also takes care of a mic left unparked by a run that
 /// crashed: if no AirPods show up, it is parked so apps don't record silence.
-pub async fn prepare_idle_mic(runtime: &tokio::runtime::Handle) {
+/// False if the mic could not be created yet (an app is recording, or the sound
+/// server isn't reachable) and it's worth trying again.
+pub async fn prepare_idle_mic(runtime: &tokio::runtime::Handle) -> bool {
     let prepared = blocking(|| {
         let mut mic = shared_mic();
         if mic.users > 0 {
             return None; // a connection's monitor looks after it
         }
         let state = ensure_mic(&mut mic, &idle_mic_description());
-        if state == MicState::Deferred {
-            info!(
-                "[hires] an app is recording; '{}' is created when the AirPods connect \
-                 and no app is recording",
-                output::SOURCE_NAME
-            );
-        }
         Some((state, mic.generation))
     })
     .await
     .flatten();
     let Some((state, generation)) = prepared else {
-        return;
+        return true;
     };
-    if let MicState::Ready { created } = state {
-        if created {
-            refresh_desktop_default_source(runtime);
+    match state {
+        MicState::Ready { created } => {
+            if created {
+                refresh_desktop_default_source(runtime);
+            }
+            schedule_park(runtime, generation);
+            true
         }
-        schedule_park(runtime, generation);
+        MicState::Deferred => {
+            debug!("[hires] an app is recording; '{}' not created yet", output::SOURCE_NAME);
+            false
+        }
+        MicState::Failed => false,
     }
 }
 

@@ -149,12 +149,28 @@ async fn async_main(
     // Have the hi-res virtual mic ready (or gone, if the feature is off) before
     // any AirPods connect: creating it at the first connection could land in
     // the middle of a call, and a mic left unparked by a crashed run would
-    // otherwise stay the (silent) default until the AirPods show up.
+    // otherwise stay the (silent) default until the AirPods show up. This must
+    // not wait for Bluetooth: with the adapter off at login, a call could start
+    // first and keep the mic from being created.
     tokio::spawn(async {
-        if crate::audio::hires_mic::enabled_by_config() {
-            crate::audio::hires_mic::prepare_idle_mic(&tokio::runtime::Handle::current()).await;
-        } else {
+        if !crate::audio::hires_mic::enabled_by_config() {
             crate::audio::hires_mic::remove_idle_mic().await;
+            return;
+        }
+        // Retry while the sound server isn't up yet or an app is recording.
+        let runtime = tokio::runtime::Handle::current();
+        let mut logged = false;
+        while crate::audio::hires_mic::enabled_by_config()
+            && !crate::audio::hires_mic::prepare_idle_mic(&runtime).await
+        {
+            if !logged {
+                info!(
+                    "[hires] can't create the microphone yet (an app is recording, or the \
+                     sound server isn't ready); retrying until it works"
+                );
+                logged = true;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
     });
     spawn_open_window_handler(ui_tx.clone());
@@ -193,7 +209,6 @@ async fn async_main(
 
     let session = bluer::Session::new().await?;
     let adapter = wait_for_adapter(&session).await?;
-    adapter.set_powered(true).await?;
     let local_mac = adapter.address().await?.to_string();
 
     let le_tray_clone = tray_handle.clone();
@@ -389,6 +404,19 @@ async fn async_main(
         }
     }
 
+    // BlueZ (5.82+) says why a device dropped: org.bluez.Reason.{Timeout,
+    // Local,Remote,Authentication,Suspend,Unknown}. The AACP socket error alone
+    // can't tell "out of range" from "the AirPods hung up" from "we hung up".
+    let reason_rule = MatchRule::new_signal("org.bluez.Device1", "Disconnected");
+    conn.add_match(reason_rule, |(reason, message): (String, String), _, msg| {
+        let dev = msg
+            .path()
+            .and_then(|p| p.rsplit('/').next().map(|s| s.trim_start_matches("dev_").replace('_', ":")))
+            .unwrap_or_default();
+        info!("BlueZ: {} disconnect reason: {} ({})", dev, reason, message);
+        true
+    })?;
+
     info!("Listening for Bluetooth connections via D-Bus...");
     loop {
         conn.process(std::time::Duration::from_millis(1000))?;
@@ -543,23 +571,66 @@ async fn close_stale_link(
     }
 }
 
-/// The adapter can appear a moment after we start (USB dongle plugged in, BlueZ
-/// still registering it). Wait up to ~20 s instead of failing right away.
+/// How long to wait for BlueZ to register an adapter before giving up.
+const ADAPTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Wait for a powered-on Bluetooth adapter.
+///
+/// It can appear a moment after we start (USB dongle plugged in, BlueZ still
+/// registering it), so having none is an error only after ADAPTER_TIMEOUT. An
+/// adapter that is switched off is waited for without limit, not switched on:
+/// off is the user's choice, and the desktop restores it at login.
 async fn wait_for_adapter(session: &bluer::Session) -> bluer::Result<bluer::Adapter> {
-    let mut attempt = 0;
+    let mut missing_since: Option<std::time::Instant> = None;
+    let mut waited = false;
+    let mut logged_off = false;
     loop {
-        match session.default_adapter().await {
-            Ok(adapter) => return Ok(adapter),
-            Err(e) if attempt < 20 => {
-                if attempt == 0 {
-                    info!("Waiting for a Bluetooth adapter ({})", e);
+        match find_powered_adapter(session).await {
+            Ok(Some(adapter)) => {
+                if waited {
+                    info!("Bluetooth adapter {} is on", adapter.name());
+                    // Let BlueZ finish setting it up.
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }
-                attempt += 1;
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                return Ok(adapter);
             }
-            Err(e) => return Err(e),
+            Ok(None) => {
+                missing_since = None;
+                if !logged_off {
+                    info!("Bluetooth is off; waiting for it to be switched on");
+                    logged_off = true;
+                }
+            }
+            Err(e) => {
+                let since = *missing_since.get_or_insert_with(|| {
+                    info!("Waiting for a Bluetooth adapter ({})", e);
+                    std::time::Instant::now()
+                });
+                if since.elapsed() >= ADAPTER_TIMEOUT {
+                    return Err(e);
+                }
+            }
+        }
+        waited = true;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+/// The default adapter if it is on, else any other that is. `Ok(None)` if all
+/// are off, an error if there is none.
+async fn find_powered_adapter(session: &bluer::Session) -> bluer::Result<Option<bluer::Adapter>> {
+    let default = session.default_adapter().await?;
+    if default.is_powered().await? {
+        return Ok(Some(default));
+    }
+    for name in session.adapter_names().await? {
+        let adapter = session.adapter(&name)?;
+        // One that vanishes meanwhile counts as off.
+        if adapter.is_powered().await.unwrap_or(false) {
+            return Ok(Some(adapter));
         }
     }
+    Ok(None)
 }
 
 /// Takes `$XDG_RUNTIME_DIR/librepods.lock` for the life of the process. `Ok(None)` means the
