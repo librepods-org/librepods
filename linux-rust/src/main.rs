@@ -2,6 +2,7 @@ mod audio;
 mod bluetooth;
 mod devices;
 mod media_controller;
+mod shutdown;
 mod ui;
 mod utils;
 
@@ -112,7 +113,13 @@ fn main() -> iced::Result {
             }
         });
 
-        ui::window::start_ui(ui_rx, args.start_minimized, device_managers)
+        if let Err(e) = ui::window::start_ui(ui_rx, args.start_minimized, device_managers) {
+            log::error!("The window system failed: {}", e);
+        }
+        match shutdown::SHUTDOWN.after_ui_ended() {
+            0 => Ok(()),
+            status => std::process::exit(status),
+        }
     }
 }
 
@@ -716,28 +723,42 @@ fn spawn_shutdown_handler(
                 None => std::future::pending().await,
             }
         };
-        tokio::select! {
-            _ = shutdown_rx.recv() => {}
-            _ = sigterm => {}
-            _ = sigint => {}
+        let ui_lost = tokio::select! {
+            _ = shutdown_rx.recv() => false,
+            _ = sigterm => false,
+            _ = sigint => false,
+            _ = shutdown::SHUTDOWN.ui_lost() => true,
+        };
+        if !ui_lost {
+            shutdown::SHUTDOWN.asked();
         }
 
         info!("Shutting down: tearing down hi-res mic streams...");
         let cleanup = async {
-            let managers = device_managers.read().await;
-            for dm in managers.values() {
-                if let Some(aacp) = dm.get_aacp() {
-                    aacp.disarm_hires_mic().await;
+            let disarm = async {
+                let managers = device_managers.read().await;
+                for dm in managers.values() {
+                    if let Some(aacp) = dm.get_aacp() {
+                        aacp.disarm_hires_mic().await;
+                    }
                 }
-            }
+            };
             // The virtual mic stays loaded for the next run; send apps elsewhere.
-            let _ = tokio::task::spawn_blocking(crate::audio::hires_mic::park_on_exit).await;
+            // Not after disarming: resetting A2DP can take most of the time limit
+            // if the AirPods' sound card is gone, and apps would then be left on
+            // a silent microphone.
+            let park = tokio::task::spawn_blocking(crate::audio::hires_mic::park_on_exit);
+            let _ = tokio::join!(disarm, park);
         };
         if tokio::time::timeout(std::time::Duration::from_secs(6), cleanup)
             .await
             .is_err()
         {
             warn!("Shutdown cleanup timed out; exiting anyway");
+        }
+        shutdown::SHUTDOWN.cleanup_done();
+        if ui_lost {
+            return; // the main thread was waiting for this and exits now
         }
         // With a UI, let it close and `main` return: exiting from this thread
         // while the UI thread is still rendering runs the exit handlers under
