@@ -328,10 +328,22 @@ pub enum AACPEvent {
     StemPress(StemPressType, StemPressBudType),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct AirPodsLEKeys {
     pub irk: String,
     pub enc_key: String,
+}
+
+/// Never print the keys: with them anyone can recognise and track these
+/// AirPods, and logs get pasted into bug reports.
+impl std::fmt::Debug for AirPodsLEKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let known = |key: &str| if key.is_empty() { "none" } else { "<hidden>" };
+        f.debug_struct("AirPodsLEKeys")
+            .field("irk", &known(&self.irk))
+            .field("enc_key", &known(&self.enc_key))
+            .finish()
+    }
 }
 
 pub struct AACPManagerState {
@@ -350,8 +362,6 @@ pub struct AACPManagerState {
     event_tx: Option<mpsc::UnboundedSender<AACPEvent>>,
     pub devices: HashMap<String, DeviceData>,
     pub airpods_mac: Option<Address>,
-    /// When set, recv_thread forwards raw 0x58 audio SDUs here (hi-res mic).
-    pub audio_tx: Option<mpsc::Sender<Vec<u8>>>,
 }
 
 impl AACPManagerState {
@@ -375,7 +385,6 @@ impl AACPManagerState {
             event_tx: None,
             devices,
             airpods_mac: None,
-            audio_tx: None,
         }
     }
 }
@@ -398,10 +407,17 @@ pub struct AACPManager {
     /// they don't pile up across reconnects.
     connected: Arc<watch::Sender<bool>>,
     /// Incremented on every ear-detection report.
-    ear_generation: Arc<AtomicU64>,
+    retry_generation: Arc<AtomicU64>,
+    /// The AirPods have sent something on this connection.
+    heard_from: Arc<AtomicBool>,
     /// The user changed conversation awareness while a capture had it
     /// overridden; the capture then must not restore its saved value.
     convo_user_changed: Arc<AtomicBool>,
+    /// When set, recv_thread forwards raw 0x58 audio SDUs here (hi-res mic).
+    /// Not in `state`: that async lock is shared with the UI and every control
+    /// packet, and taking it per audio SDU (~130 a second) let a busy lock
+    /// holder delay the audio path.
+    audio_tx: Arc<std::sync::Mutex<Option<mpsc::Sender<Vec<u8>>>>>,
 }
 
 impl AACPManager {
@@ -410,15 +426,17 @@ impl AACPManager {
             state: Arc::new(Mutex::new(AACPManagerState::new())),
             tasks: Arc::new(Mutex::new(JoinSet::new())),
             hires_enabled: Arc::new(AtomicBool::new(
-                crate::utils::AppSettings::load().hires_mic_enabled,
+                crate::audio::hires_mic::enabled_by_config(),
             )),
             hires_mic: Arc::new(Mutex::new(None)),
             hires_wake: Arc::new(Notify::new()),
             mic_status: crate::audio::hires_mic::MicStatus::new(),
             runtime: tokio::runtime::Handle::current(),
             connected: Arc::new(watch::channel(false).0),
-            ear_generation: Arc::new(AtomicU64::new(0)),
+            retry_generation: Arc::new(AtomicU64::new(0)),
+            heard_from: Arc::new(AtomicBool::new(false)),
             convo_user_changed: Arc::new(AtomicBool::new(false)),
+            audio_tx: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -439,8 +457,8 @@ impl AACPManager {
             state.connected_devices.clear();
             state.ear_detection_status.clear();
             state.old_ear_detection_status.clear();
-            state.audio_tx = None;
         }
+        *self.audio_tx.lock().unwrap() = None;
         self.connected.send_replace(false);
         self.disarm_hires_mic().await;
     }
@@ -468,9 +486,17 @@ impl AACPManager {
         })
     }
 
-    /// Changes whenever the AirPods report a new ear-detection state.
-    pub fn ear_generation(&self) -> u64 {
-        self.ear_generation.load(Ordering::Relaxed)
+    /// Changes whenever a mic stream that stopped delivering is worth another
+    /// try: on every ear report, and when another device lets go of the AirPods.
+    pub fn retry_generation(&self) -> u64 {
+        self.retry_generation.load(Ordering::Relaxed)
+    }
+
+    /// Another device stopped using the AirPods: have the hi-res monitor retry a
+    /// stalled mic stream now.
+    pub fn retry_mic_stream(&self) {
+        self.retry_generation.fetch_add(1, Ordering::Relaxed);
+        self.hires_wake.notify_one();
     }
 
     /// Resolves once this connection has ended (immediately if it never came up).
@@ -485,6 +511,12 @@ impl AACPManager {
         let state = self.state.lock().await;
         state.ear_detection_status.is_empty()
             || state.ear_detection_status.contains(&EarDetectionStatus::InEar)
+    }
+
+    /// True once the AirPods have sent anything on this connection. The channel
+    /// can open without them ever answering.
+    pub fn heard_from(&self) -> bool {
+        self.heard_from.load(Ordering::Relaxed)
     }
 
     /// True once the AirPods have reported an ear-detection state on this
@@ -569,10 +601,25 @@ impl AACPManager {
     }
 
     pub async fn set_hires_mic_enabled(&self, enabled: bool) {
+        // Saved before the mic is removed: look_after_idle_mic goes by the
+        // setting and would create it again.
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::utils::AppSettings::update(|s| s.hires_mic_enabled = enabled)
+        })
+        .await;
         self.hires_enabled.store(enabled, Ordering::Relaxed);
         self.hires_wake.notify_one();
-        if enabled {
-            self.arm_hires_mic().await;
+        if self.is_connected() {
+            if enabled {
+                self.arm_hires_mic().await;
+            }
+            // Disabling: the monitor sees the flag and removes the mic itself.
+        } else if enabled {
+            // No connection to run a monitor for: just have the mic ready
+            // (parked) for the next one.
+            crate::audio::hires_mic::prepare_idle_mic(&self.runtime).await;
+        } else {
+            crate::audio::hires_mic::remove_idle_mic().await;
         }
     }
 
@@ -583,6 +630,11 @@ impl AACPManager {
             return;
         }
         let mut guard = self.hires_mic.lock().await;
+        // Checked under the lock: a disconnect's disarm either ran before (and
+        // we stop here) or waits for the lock and stops what is started below.
+        if !self.is_connected() {
+            return;
+        }
         if guard.as_ref().is_some_and(|m| m.is_running()) {
             return;
         }
@@ -590,10 +642,9 @@ impl AACPManager {
         let Some(addr) = addr else {
             return;
         };
-        match crate::audio::hires_mic::HiResMic::start(self, addr, self.mic_status.clone()).await {
-            Some(mic) => *guard = Some(mic),
-            None => error!("Failed to start hi-res microphone"),
-        }
+        *guard = Some(
+            crate::audio::hires_mic::HiResMic::start(self, addr, self.mic_status.clone()).await,
+        );
     }
 
     // Tear down the virtual device + monitor without clearing the enabled flag,
@@ -613,6 +664,15 @@ impl AACPManager {
     pub async fn connect(&mut self, addr: Address) -> bool {
         const BACKOFF_SECS: [u64; 4] = [1, 2, 4, 8];
         for attempt in 0..=BACKOFF_SECS.len() {
+            // An L2CAP connect to AirPods that left meanwhile would page them
+            // (and could pull them back from the device they switched to).
+            if attempt > 0
+                && crate::bluetooth::discovery::device_connected(&addr.to_string()).await
+                    == Some(false)
+            {
+                warn!("{} is no longer connected; not retrying the AACP channel", addr);
+                return false;
+            }
             if self.try_connect(addr).await {
                 return true;
             }
@@ -689,8 +749,9 @@ impl AACPManager {
 
         self.connected.send_replace(true);
         let mut tasks = self.tasks.lock().await;
-        tasks.spawn(recv_thread(manager_clone, seq_packet.clone()));
-        tasks.spawn(send_thread(rx, seq_packet));
+        let send_failed = Arc::new(Notify::new());
+        tasks.spawn(recv_thread(manager_clone, seq_packet.clone(), send_failed.clone()));
+        tasks.spawn(send_thread(rx, seq_packet, send_failed));
         true
     }
 
@@ -915,7 +976,7 @@ impl AACPManager {
                     state.ear_detection_status
                 );
                 drop(state);
-                self.ear_generation.fetch_add(1, Ordering::Relaxed);
+                self.retry_generation.fetch_add(1, Ordering::Relaxed);
                 // The hi-res monitor ties capture to "a bud is in an ear"; re-check now.
                 self.hires_wake.notify_one();
             }
@@ -965,7 +1026,7 @@ impl AACPManager {
                 if !strings.is_empty() {
                     strings.remove(0);
                 }
-                let info = AirPodsInformation {
+                let mut info = AirPodsInformation {
                     name: strings.first().cloned().unwrap_or_default(),
                     model_number: strings.get(1).cloned().unwrap_or_default(),
                     manufacturer: strings.get(2).cloned().unwrap_or_default(),
@@ -977,15 +1038,16 @@ impl AACPManager {
                     left_serial_number: strings.get(8).cloned().unwrap_or_default(),
                     right_serial_number: strings.get(9).cloned().unwrap_or_default(),
                     version3: strings.get(10).cloned().unwrap_or_default(),
-                    le_keys: AirPodsLEKeys {
-                        irk: "".to_string(),
-                        enc_key: "".to_string(),
-                    },
+                    le_keys: AirPodsLEKeys::default(),
                 };
                 let mut state = self.state.lock().await;
                 if let Some(mac) = state.airpods_mac
                     && let Some(device_data) = state.devices.get_mut(&mac.to_string())
                 {
+                    // The keys come in a packet of their own; keep the known ones.
+                    if let Some(DeviceInformation::AirPods(old)) = &device_data.information {
+                        info.le_keys = old.le_keys.clone();
+                    }
                     device_data.name = info.name.clone();
                     device_data.information = Some(DeviceInformation::AirPods(info.clone()));
                 }
@@ -994,7 +1056,11 @@ impl AACPManager {
                 // packet needs it.
                 drop(state);
                 save_devices_json(json).await;
-                info!("Received Information: {:?}", info);
+                // Without the serial numbers.
+                info!(
+                    "Received Information: model {}, firmware {}, hardware {}",
+                    info.model_number, info.version1, info.hardware_revision
+                );
             }
 
             opcodes::PROXIMITY_KEYS_RSP => {
@@ -1012,8 +1078,8 @@ impl AACPManager {
                 for _ in 0..key_count {
                     if offset + 3 >= payload.len() {
                         error!(
-                            "Proximity Keys Response packet too short while parsing keys: {}",
-                            hex::encode(payload)
+                            "Proximity Keys Response packet too short while parsing keys: {} bytes",
+                            payload.len()
                         );
                         return;
                     }
@@ -1022,8 +1088,8 @@ impl AACPManager {
                     offset += 4;
                     if offset + key_length > payload.len() {
                         error!(
-                            "Proximity Keys Response packet too short for key data: {}",
-                            hex::encode(payload)
+                            "Proximity Keys Response packet too short for key data: {} bytes",
+                            payload.len()
                         );
                         return;
                     }
@@ -1031,12 +1097,7 @@ impl AACPManager {
                     keys.push((key_type, key_data));
                     offset += key_length;
                 }
-                info!(
-                    "Received Proximity Keys Response: {:?}",
-                    keys.iter()
-                        .map(|(kt, kd)| (kt, hex::encode(kd)))
-                        .collect::<Vec<_>>()
-                );
+                info!("Received {} proximity key(s)", keys.len());
                 let mut state = self.state.lock().await;
                 for (key_type, key_data) in &keys {
                     if let Some(kt) = ProximityKeyType::from_u8(*key_type)
@@ -1185,15 +1246,13 @@ impl AACPManager {
     /// previously installed channel.
     pub async fn take_audio_channel(&self) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel(AUDIO_CHANNEL_CAP);
-        let mut state = self.state.lock().await;
-        state.audio_tx = Some(tx);
+        *self.audio_tx.lock().unwrap() = Some(tx);
         rx
     }
 
     /// Stop forwarding audio SDUs
     pub async fn clear_audio_channel(&self) {
-        let mut state = self.state.lock().await;
-        state.audio_tx = None;
+        *self.audio_tx.lock().unwrap() = None;
     }
 
     /// Start the proprietary hi-res microphone stream (0x58 START).
@@ -1507,50 +1566,124 @@ async fn save_devices_json(json: serde_json::Result<String>) {
     }
 }
 
-async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
+/// Healthy AirPods answer the handshake within 2 s. A channel that opens but
+/// stays silent (seen once in 168 connections, for 13 minutes) never recovers by
+/// itself: close it, so that it's opened again (see supervise_airpods).
+const FIRST_PACKET_TIMEOUT: Duration = Duration::from_secs(8);
+
+enum Next {
+    Received(std::io::Result<usize>),
+    /// Nothing arrived before the deadline for the first packet.
+    Silent,
+    /// The send task ended: commands can't reach the AirPods any more.
+    SendFailed,
+}
+
+async fn next_packet(
+    recv: impl Future<Output = std::io::Result<usize>>,
+    first_packet_by: Option<Instant>,
+    send_failed: &Notify,
+) -> Next {
+    let silent = async {
+        match first_packet_by {
+            Some(deadline) => tokio::time::sleep_until(deadline).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        result = recv => Next::Received(result),
+        _ = send_failed.notified() => Next::SendFailed,
+        _ = silent => Next::Silent,
+    }
+}
+
+async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>, send_failed: Arc<Notify>) {
     let mut buf = vec![0u8; RECV_BUF_LEN];
-    manager.arm_hires_mic().await;
+    // Not awaited here: setting the mic up talks to the sound server, which can
+    // take seconds, and the AirPods' handshake replies must be read meanwhile.
+    // (Its own task, so aborting this one can't interrupt it half-way.)
+    {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.arm_hires_mic().await });
+    }
+    // For the disconnect log line: how long the link lasted and what came last.
+    let started = Instant::now();
+    let mut packets: u64 = 0;
+    let mut last_opcode: Option<u8> = None;
     loop {
-        match sp.recv(&mut buf).await {
+        let first_packet_by = (packets == 0).then(|| started + FIRST_PACKET_TIMEOUT);
+        let received = match next_packet(sp.recv(&mut buf), first_packet_by, &send_failed).await {
+            Next::Received(result) => result,
+            Next::Silent => {
+                warn!(
+                    "The AirPods sent nothing for {}s after the AACP channel opened; closing it",
+                    FIRST_PACKET_TIMEOUT.as_secs()
+                );
+                break;
+            }
+            Next::SendFailed => {
+                warn!(
+                    "Sending on the AACP channel failed after {}s; closing it",
+                    started.elapsed().as_secs()
+                );
+                break;
+            }
+        };
+        match received {
             Ok(0) => {
-                info!("Remote closed the connection.");
+                info!(
+                    "AACP link closed by the AirPods after {}s ({} packets, last opcode {})",
+                    started.elapsed().as_secs(),
+                    packets,
+                    fmt_opcode(last_opcode)
+                );
                 break;
             }
             Ok(n) => {
                 let data = &buf[..n];
+                packets += 1;
+                if packets == 1 {
+                    manager.heard_from.store(true, Ordering::Relaxed);
+                }
 
                 // Forward audio SDUs to the audio thread, leaving control SDUs for the control thread.
                 if crate::bluetooth::aacp_audio::is_audio(data) {
                     // Device-level liveness for the hi-res stall watchdog.
                     manager.mic_status.mark_sdu();
-                    let audio_tx = {
-                        let state = manager.state.lock().await;
-                        state.audio_tx.clone()
-                    };
+                    let audio_tx = manager.audio_tx.lock().unwrap().clone();
                     if let Some(tx) = audio_tx {
-                        let _ = tx.try_send(data.to_vec());
+                        if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(data.to_vec()) {
+                            manager.mic_status.note_dropped();
+                        }
                     }
                     continue;
                 }
 
+                last_opcode = data.get(4).copied();
                 debug!("Received {} bytes: {}", n, hex::encode(data));
                 manager.receive_packet(data).await;
             }
             Err(e) => {
-                debug!("Read error: {}", e);
+                // The error tells a radio drop (timed out) from the AirPods
+                // leaving on purpose (reset by peer) or the adapter going away.
                 info!(
-                    "We have probably disconnected, clearing state variables (owns=false, connected_devices=empty, control_command_status_list=empty)."
+                    "AACP link lost after {}s: {} (kind {:?}; {} packets, last opcode {})",
+                    started.elapsed().as_secs(),
+                    e,
+                    e.kind(),
+                    packets,
+                    fmt_opcode(last_opcode)
                 );
-                let mut state = manager.state.lock().await;
-                state.owns = false;
-                state.connected_devices.clear();
-                state.control_command_status_list.clear();
                 break;
             }
         }
     }
     {
         let mut state = manager.state.lock().await;
+        state.owns = false;
+        state.connected_devices.clear();
+        state.control_command_status_list.clear();
         state.sender = None;
         // Stale "InEar" would otherwise drive takeover / mic decisions later.
         state.ear_detection_status.clear();
@@ -1560,7 +1693,18 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
     manager.disarm_hires_mic().await;
 }
 
-async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
+fn fmt_opcode(opcode: Option<u8>) -> String {
+    match opcode {
+        Some(o) => format!("{:#04x}", o),
+        None => "none".to_string(),
+    }
+}
+
+async fn send_thread(
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    sp: Arc<SeqPacket>,
+    send_failed: Arc<Notify>,
+) {
     while let Some(data) = rx.recv().await {
         let mut attempts = 0;
         loop {
@@ -1575,6 +1719,9 @@ async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
                 }
                 Err(e) => {
                     error!("Failed to send data: {}", e);
+                    // Without this the channel would look connected while every
+                    // later command is lost.
+                    send_failed.notify_one();
                     return;
                 }
             }
@@ -1587,10 +1734,178 @@ async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
 mod tests {
     use super::{AACPManager, HEADER_BYTES, opcodes};
 
+    /// Some packets make the manager save the devices file: keep the tests
+    /// away from the user's real one.
+    fn isolate_data_dir() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let dir = std::env::temp_dir().join(format!("librepods-test-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            // SAFETY: set once, before any test reads it.
+            unsafe { std::env::set_var("XDG_DATA_HOME", &dir) };
+        });
+    }
+
+    fn packet(opcode: u8, body: &[u8]) -> Vec<u8> {
+        let mut p = HEADER_BYTES.to_vec();
+        p.extend_from_slice(&[opcode, 0x00]);
+        p.extend_from_slice(body);
+        p
+    }
+
+    /// One well-formed packet per opcode the parser handles.
+    fn valid_packets() -> Vec<Vec<u8>> {
+        vec![
+            // two batteries: (component, ?, level, status, ?)
+            packet(opcodes::BATTERY_INFO, &[2, 0x02, 1, 90, 0x02, 1, 0x04, 1, 80, 0x01, 1]),
+            packet(opcodes::CONTROL_COMMAND, &[0x0D, 0x02, 0, 0, 0]),
+            packet(opcodes::EAR_DETECTION, &[0x00, 0x01]),
+            packet(opcodes::CONVERSATION_AWARENESS, &[0x02, 0x00, 0x01, 0x01]),
+            packet(opcodes::INFORMATION, b"\x01\x02\x00\x00AirPods\x00A3063\x00Apple Inc.\x00SERIAL\x00"),
+            // one key: type, ?, length, ?, data
+            packet(opcodes::PROXIMITY_KEYS_RSP, &[1, 0x01, 0, 4, 0, 0xAA, 0xBB, 0xCC, 0xDD]),
+            packet(opcodes::STEM_PRESS, &[0x06, 0x01]),
+            packet(opcodes::AUDIO_SOURCE, &[1, 2, 3, 4, 5, 6, 0x02]),
+            packet(opcodes::CONNECTED_DEVICES, &[1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]),
+            packet(opcodes::SMART_ROUTING_RESP, b"SetOwnershipToFalse"),
+            packet(opcodes::EQ_DATA, &[1, 2, 3]),
+            packet(0xEE, &[1, 2, 3]),
+        ]
+    }
+
+    /// The AirPods (or radio noise) can send anything: every truncation of
+    /// every packet must be handled without panicking (a panic aborts the
+    /// whole app in release builds).
+    #[tokio::test]
+    async fn truncated_packets_do_not_panic() {
+        isolate_data_dir();
+        let manager = AACPManager::new();
+        for full in valid_packets() {
+            for len in 0..=full.len() {
+                manager.receive_packet(&full[..len]).await;
+            }
+        }
+    }
+
+    /// The keys arrive in their own packet: an Information packet must not wipe
+    /// the stored ones. And they must not show up in logs.
+    #[tokio::test]
+    async fn keys_survive_information_packets_and_are_not_printed() {
+        use crate::devices::enums::{DeviceData, DeviceInformation, DeviceType};
+        isolate_data_dir();
+        let manager = AACPManager::new();
+        let mac: bluer::Address = "00:11:22:33:44:55".parse().unwrap();
+        {
+            let mut state = manager.state.lock().await;
+            state.airpods_mac = Some(mac);
+            state.devices.insert(
+                mac.to_string(),
+                DeviceData { name: "x".into(), type_: DeviceType::AirPods, information: None },
+            );
+        }
+        let information =
+            packet(opcodes::INFORMATION, b"\x01\x02\x00\x00AirPods\x00Pods\x00A3063\x00Apple Inc.\x00SERIAL\x00");
+        manager.receive_packet(&information).await;
+        manager
+            .receive_packet(&packet(opcodes::PROXIMITY_KEYS_RSP, &[1, 0x01, 0, 4, 0, 0xAA, 0xBB, 0xCC, 0xDD]))
+            .await;
+        manager.receive_packet(&information).await;
+        let state = manager.state.lock().await;
+        let Some(DeviceInformation::AirPods(info)) = &state.devices[&mac.to_string()].information else {
+            panic!("no AirPods information stored");
+        };
+        assert_eq!(info.le_keys.irk, "aabbccdd");
+        let printed = format!("{info:?}");
+        assert!(!printed.contains("aabbccdd") && printed.contains("<hidden>"), "{printed}");
+    }
+
+    #[tokio::test]
+    async fn a_silent_or_broken_channel_is_noticed() {
+        use super::{Next, next_packet};
+        use std::time::Duration;
+        use tokio::time::Instant;
+        let ok = tokio::sync::Notify::new();
+        let soon = || Some(Instant::now() + Duration::from_millis(30));
+
+        // Opened, but nothing ever arrives.
+        let never = std::future::pending::<std::io::Result<usize>>();
+        assert!(matches!(next_packet(never, soon(), &ok).await, Next::Silent));
+        // A slow first packet still counts.
+        let slow = async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            Ok(7)
+        };
+        assert!(matches!(next_packet(slow, soon(), &ok).await, Next::Received(Ok(7))));
+        // After the first packet, silence is normal.
+        let quiet = async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            Ok(7)
+        };
+        assert!(matches!(next_packet(quiet, None, &ok).await, Next::Received(Ok(7))));
+        // The sender died.
+        let failed = tokio::sync::Notify::new();
+        failed.notify_one();
+        let never = std::future::pending::<std::io::Result<usize>>();
+        assert!(matches!(next_packet(never, None, &failed).await, Next::SendFailed));
+    }
+
+    /// Counts announced in a packet must not be trusted beyond its length.
+    #[tokio::test]
+    async fn oversized_counts_are_rejected() {
+        isolate_data_dir();
+        let manager = AACPManager::new();
+        manager.receive_packet(&packet(opcodes::BATTERY_INFO, &[0xFF, 1, 1, 50, 2, 1])).await;
+        assert!(manager.state.lock().await.battery_info.is_empty());
+        manager
+            .receive_packet(&packet(opcodes::PROXIMITY_KEYS_RSP, &[0xFF, 0x01, 0, 0xFF, 0, 1, 2]))
+            .await;
+        manager.receive_packet(&packet(opcodes::CONNECTED_DEVICES, &[0xFF, 0, 0, 1, 2])).await;
+        assert!(manager.state.lock().await.connected_devices.is_empty());
+    }
+
+    /// Random bytes after a valid header, for every opcode value.
+    #[tokio::test]
+    async fn random_packets_do_not_panic() {
+        isolate_data_dir();
+        let manager = AACPManager::new();
+        let mut seed: u32 = 0x2545_F491;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for round in 0..4000u32 {
+            let len = (next() % 48) as usize;
+            let body: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            manager.receive_packet(&packet(round as u8, &body)).await;
+        }
+    }
+
+    #[test]
+    fn audio_demux_stops_at_bad_lengths() {
+        use crate::bluetooth::aacp_audio::{demux_type58, is_audio};
+        let mut sdu = vec![0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x01, 0x00];
+        assert!(is_audio(&sdu));
+        assert!(!is_audio(&sdu[..7]));
+        sdu.resize(22, 0);
+        // two complete AUs, then one announcing more than is left
+        sdu.extend_from_slice(&[0, 0, 0, 0, 2, 0xAA, 0xBB]);
+        sdu.extend_from_slice(&[0, 0, 0, 0, 1, 0xCC]);
+        sdu.extend_from_slice(&[0, 0, 0, 0, 200, 0xDD]);
+        let mut aus = Vec::new();
+        assert_eq!(demux_type58(&sdu, |au| aus.push(au.to_vec())), 2);
+        assert_eq!(aus, vec![vec![0xAA, 0xBB], vec![0xCC]]);
+        for len in 0..sdu.len() {
+            demux_type58(&sdu[..len], |_| {});
+        }
+    }
+
     /// A connected-devices packet that announces more entries than it carries
     /// must be rejected, not read past its end.
     #[tokio::test]
     async fn short_connected_devices_packet_is_rejected() {
+        isolate_data_dir();
         let manager = AACPManager::new();
         for extra in 0..2 {
             // opcode, 0x00, count = 1, then 8 + `extra` bytes: one or two

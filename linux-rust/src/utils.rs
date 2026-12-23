@@ -29,8 +29,34 @@ pub fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<
         std::process::id(),
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    std::fs::write(&tmp, contents)?;
-    std::fs::rename(&tmp, path)
+    let written = write_private(&tmp, contents).and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        // Don't leave half a file behind (e.g. when the disk is full).
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// Create a file only this user can read: the devices file holds the AirPods'
+/// Bluetooth keys.
+fn write_private(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(contents)
+}
+
+/// Keep a copy of a file that can't be parsed: the next save replaces it.
+pub fn keep_unreadable_copy(path: &std::path::Path) {
+    let copy = path.with_extension("json.unreadable");
+    match std::fs::copy(path, &copy) {
+        Ok(_) => log::warn!("A copy of the unreadable file was kept at {}", copy.display()),
+        Err(e) => log::warn!("Could not keep a copy of {}: {}", path.display(), e),
+    }
 }
 
 pub fn ensure_device_registered(mac: &str, name: &str, type_: crate::devices::enums::DeviceType) {
@@ -202,6 +228,9 @@ pub struct AppSettings {
     /// that is in effect; restored on the next activation if a disconnect
     /// interrupted the normal restore.
     pub conv_volume_restore: Option<u32>,
+    /// Allow restarting WirePlumber as a last resort when the AirPods' A2DP
+    /// profiles don't show up. Off by default: a restart cuts every app's audio.
+    pub wireplumber_restart: bool,
 }
 
 impl Default for AppSettings {
@@ -218,6 +247,7 @@ impl Default for AppSettings {
             pause_when_one_removed: false,
             convo_restore_pending: false,
             conv_volume_restore: None,
+            wireplumber_restart: false,
         }
     }
 }
@@ -236,14 +266,8 @@ impl AppSettings {
                 static WARNED: std::sync::atomic::AtomicBool =
                     std::sync::atomic::AtomicBool::new(false);
                 if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    let backup = path.with_extension("json.unreadable");
-                    let _ = std::fs::copy(&path, &backup);
-                    log::warn!(
-                        "Could not read {} ({}); using defaults. A copy was kept at {}",
-                        path.display(),
-                        e,
-                        backup.display()
-                    );
+                    log::warn!("Could not read {} ({}); using defaults", path.display(), e);
+                    keep_unreadable_copy(&path);
                 }
                 Self::default()
             }
@@ -303,5 +327,30 @@ impl From<MyTheme> for Theme {
             MyTheme::Oxocarbon => Theme::Oxocarbon,
             MyTheme::Ferra => Theme::Ferra,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_files_are_private_and_leave_no_temp_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("librepods-files-test-{}", std::process::id()));
+        let path = dir.join("devices.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        // An older version left the file readable for everyone.
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // A save that can't complete (the target is a directory) cleans up.
+        let blocked = dir.join("blocked");
+        std::fs::create_dir_all(blocked.join("x")).unwrap();
+        assert!(write_atomic(&blocked, b"new").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

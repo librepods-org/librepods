@@ -2,10 +2,10 @@
 
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::context::{Context, FlagSet as ContextFlagSet};
-use libpulse_binding::def::Retval;
+use libpulse_binding::def::{PortAvailable, Retval};
 use libpulse_binding::mainloop::standard::{IterateResult, Mainloop};
 use libpulse_binding::operation::{Operation, State as OperationState};
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -145,7 +145,11 @@ impl VirtualMic {
     /// Microphone"); the node name stays SOURCE_NAME so saved defaults and app
     /// selections keep working.
     pub fn open(sample_rate: u32, channels: u8, description: &str) -> Option<VirtualMic> {
-        unload_stale_modules();
+        // Without an answer here we can't know what is loaded already.
+        for (index, _) in our_modules()? {
+            warn!("[pw] unloading stale hi-res module {}", index);
+            unload_module(index);
+        }
 
         let chan_map = if channels == 1 {
             "mono"
@@ -187,40 +191,81 @@ impl VirtualMic {
     /// Take over a virtual mic left loaded by an earlier LibrePods run instead
     /// of unloading it and creating a new one: some apps (Discord) crash when a
     /// microphone appears or disappears while they record. Only adopted if the
-    /// source exists and its FIFO is still there; otherwise every leftover module
-    /// is unloaded and None returned.
-    pub fn adopt(description: &str) -> Option<VirtualMic> {
-        let modules = our_modules();
+    /// source exists and its FIFO is still there; otherwise the leftovers are
+    /// unloaded, but never while an app is recording. A module left with
+    /// another name (the AirPods were renamed) is not adopted either: it
+    /// stays stale and is recreated under the current name.
+    pub fn adopt(description: &str) -> Adopted {
+        let Some(modules) = our_modules() else {
+            return Adopted::NotNow;
+        };
         if modules.is_empty() {
-            return None;
+            return Adopted::Nothing;
         }
+        let Ok(source) = lookup_source(SOURCE_NAME) else {
+            return Adopted::NotNow;
+        };
         let fifo = fifo_path();
         let fifo_ok = std::fs::metadata(&fifo).is_ok_and(|m| {
             use std::os::unix::fs::FileTypeExt;
             m.file_type().is_fifo()
         });
-        let keep = if fifo_ok && source_index(SOURCE_NAME).is_some() {
-            modules
-                .iter()
-                .find(|(_, arg)| {
-                    // Another name (the AirPods were renamed) is recreated, not adopted.
-                    arg.contains(&format!("file={fifo} "))
-                        && arg.contains(&format!("device.description=\"{description}\""))
-                })
-                .map(|(i, _)| *i)
-        } else {
-            None
-        };
-        for (index, _) in &modules {
-            if Some(*index) != keep {
-                warn!("[pw] unloading stale hi-res module {}", index);
-                unload_module(*index);
+        let (keep, stale) =
+            sort_leftovers(&modules, &fifo, fifo_ok && source.is_some(), description);
+        if !stale.is_empty() {
+            if any_recorder() {
+                if keep.is_none() {
+                    return Adopted::NotNow;
+                }
+                debug!("[pw] an app is recording; leaving {} stale module(s) loaded", stale.len());
+            } else {
+                for index in stale {
+                    warn!("[pw] unloading stale hi-res module {}", index);
+                    unload_module(index);
+                }
             }
         }
-        let module = keep?;
+        let Some(module) = keep else {
+            return Adopted::Nothing;
+        };
         info!("[pw] reusing the hi-res mic left by an earlier run (module {})", module);
-        Some(VirtualMic { module })
+        Adopted::Mic(VirtualMic { module })
     }
+}
+
+/// Result of looking for a virtual mic left by an earlier run.
+pub enum Adopted {
+    Mic(VirtualMic),
+    /// None usable (any more); a new one can be created.
+    Nothing,
+    /// An app is recording, or the sound server doesn't answer: change nothing.
+    NotNow,
+}
+
+/// Which of the loaded modules (index, argument) to keep, and which are stale.
+/// `usable`: the source and its FIFO exist. A module left under another
+/// name (the AirPods were renamed) is stale too, so it is recreated
+/// under the current one instead of adopted.
+fn sort_leftovers(
+    modules: &[(u32, String)],
+    fifo: &str,
+    usable: bool,
+    description: &str,
+) -> (Option<u32>, Vec<u32>) {
+    let keep = modules
+        .iter()
+        .find(|(_, arg)| {
+            usable
+                && arg.contains(&format!("file={fifo} "))
+                && arg.contains(&format!("device.description=\"{description}\""))
+        })
+        .map(|(index, _)| *index);
+    let stale = modules
+        .iter()
+        .map(|(index, _)| *index)
+        .filter(|index| Some(*index) != keep)
+        .collect();
+    (keep, stale)
 }
 
 impl Drop for VirtualMic {
@@ -529,11 +574,10 @@ pub(crate) fn wait_op<T: ?Sized>(mainloop: &mut Mainloop, op: &Operation<T>) -> 
     op.get_state() == OperationState::Done
 }
 
-/// Loaded modules that create our virtual mic: (index, argument).
-fn our_modules() -> Vec<(u32, String)> {
-    let Some((mut mainloop, context)) = connect() else {
-        return Vec::new();
-    };
+/// Loaded modules that create our virtual mic: (index, argument). None if the
+/// sound server doesn't answer.
+fn our_modules() -> Option<Vec<(u32, String)>> {
+    let (mut mainloop, context) = connect()?;
     let found: Rc<RefCell<Vec<(u32, String)>>> = Rc::new(RefCell::new(Vec::new()));
     let introspect = context.introspect();
     let op = introspect.get_module_info_list({
@@ -547,23 +591,36 @@ fn our_modules() -> Vec<(u32, String)> {
             }
         }
     });
-    wait_op(&mut mainloop, &op);
+    let answered = wait_op(&mut mainloop, &op);
     drop(op);
     mainloop.quit(Retval(0));
     let result = found.borrow().clone();
-    result
+    answered.then_some(result)
 }
 
-fn unload_stale_modules() {
-    for (index, _) in our_modules() {
+/// True if a module creating our virtual mic is loaded (e.g. by an earlier run).
+pub fn leftover_module_loaded() -> bool {
+    our_modules().is_some_and(|m| !m.is_empty())
+}
+
+/// Unload every module creating our virtual mic that isn't tracked any more.
+pub fn unload_leftover_modules() {
+    for (index, _) in our_modules().unwrap_or_default() {
         warn!("[pw] unloading stale hi-res module {}", index);
         unload_module(index);
     }
+    let _ = std::fs::remove_file(fifo_path());
 }
 
-/// Index of a source by name, or None if it doesn't exist.
+/// Index of a source by name, or None if it doesn't exist or we can't tell.
 fn source_index(name: &str) -> Option<u32> {
-    let (mut mainloop, context) = connect()?;
+    lookup_source(name).ok().flatten()
+}
+
+/// Index of a source by name, `Ok(None)` if it doesn't exist, or an error if
+/// the sound server doesn't answer.
+fn lookup_source(name: &str) -> Result<Option<u32>, ()> {
+    let (mut mainloop, context) = connect().ok_or(())?;
     let index: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
     let op = context.introspect().get_source_info_by_name(name, {
         let index = index.clone();
@@ -573,10 +630,10 @@ fn source_index(name: &str) -> Option<u32> {
             }
         }
     });
-    wait_op(&mut mainloop, &op);
+    let answered = wait_op(&mut mainloop, &op);
     drop(op);
     mainloop.quit(Retval(0));
-    index.get()
+    if answered { Ok(index.get()) } else { Err(()) }
 }
 
 /// A recording stream (source-output). The app name is kept with the index so
@@ -588,10 +645,9 @@ pub struct Recorder {
 }
 
 /// All real recorders (level meters excluded) with the index of their source.
-fn list_recorders() -> Vec<(Recorder, u32)> {
-    let Some((mut mainloop, context)) = connect() else {
-        return Vec::new();
-    };
+/// None if the sound server doesn't answer.
+fn list_recorders() -> Option<Vec<(Recorder, u32)>> {
+    let (mut mainloop, context) = connect()?;
     let found: Rc<RefCell<Vec<(Recorder, u32)>>> = Rc::new(RefCell::new(Vec::new()));
     let op = context.introspect().get_source_output_info_list({
         let found = found.clone();
@@ -613,11 +669,11 @@ fn list_recorders() -> Vec<(Recorder, u32)> {
             }
         }
     });
-    wait_op(&mut mainloop, &op);
+    let answered = wait_op(&mut mainloop, &op);
     drop(op);
     mainloop.quit(Retval(0));
     let result = found.borrow().clone();
-    result
+    answered.then_some(result)
 }
 
 /// Real recorders on a source (level meters excluded).
@@ -626,15 +682,23 @@ pub fn recorders_on(source: &str) -> Vec<Recorder> {
         return Vec::new();
     };
     list_recorders()
+        .unwrap_or_default()
         .into_iter()
         .filter(|(_, on)| *on == index)
         .map(|(r, _)| r)
         .collect()
 }
 
-/// True if any app records from any microphone.
+/// True if there is certainly no source with this name (false if we can't tell).
+pub fn source_missing(name: &str) -> bool {
+    lookup_source(name) == Ok(None)
+}
+
+/// True if any app records from any microphone, and also if we can't tell: this
+/// decides whether microphones may be added or removed, which can crash an app
+/// in a call.
 pub fn any_recorder() -> bool {
-    !list_recorders().is_empty()
+    list_recorders().is_none_or(|r| !r.is_empty())
 }
 
 /// Name of the current default source.
@@ -674,7 +738,8 @@ pub fn set_default_source(name: &str) -> bool {
 
 /// The microphone to send apps to while ours can't deliver audio: the real
 /// (non-monitor) source with the highest session priority other than `exclude`,
-/// i.e. the one the session manager would fall back to.
+/// i.e. the one the session manager would fall back to. Like the session manager,
+/// it skips an input with nothing plugged in.
 pub fn fallback_source(exclude: &str) -> Option<String> {
     let (mut mainloop, context) = connect()?;
     let best: Rc<RefCell<Option<(i64, String)>>> = Rc::new(RefCell::new(None));
@@ -684,6 +749,7 @@ pub fn fallback_source(exclude: &str) -> Option<String> {
         move |result| {
             if let ListResult::Item(item) = result
                 && item.monitor_of_sink.is_none()
+                && usable_ports(item.ports.iter().map(|p| p.available))
                 && let Some(name) = item.name.as_ref()
                 && *name != *exclude
             {
@@ -706,6 +772,13 @@ pub fn fallback_source(exclude: &str) -> Option<String> {
     result
 }
 
+/// Whether a device can be used, going by its ports: not if they all report that
+/// nothing is plugged in. The session manager never makes such a device the
+/// default, even if told to. Many devices (USB, virtual) don't report any.
+fn usable_ports(mut ports: impl ExactSizeIterator<Item = PortAvailable>) -> bool {
+    ports.len() == 0 || ports.any(|p| p != PortAvailable::No)
+}
+
 /// Move recorders that still exist (same index *and* app) and aren't on
 /// `target` yet to the source `target`. Returns the ones moved.
 pub fn move_recorders(recorders: &[Recorder], target: &str) -> Vec<Recorder> {
@@ -715,7 +788,7 @@ pub fn move_recorders(recorders: &[Recorder], target: &str) -> Vec<Recorder> {
     let Some(target_index) = source_index(target) else {
         return Vec::new();
     };
-    let current = list_recorders();
+    let current = list_recorders().unwrap_or_default();
     let Some((mut mainloop, context)) = connect() else {
         return Vec::new();
     };
@@ -769,5 +842,53 @@ fn unload_module(index: u32) {
         let op = introspect.unload_module(index, |_| {});
         wait_op(&mut mainloop, &op);
         mainloop.quit(Retval(0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PortAvailable, sort_leftovers, usable_ports};
+
+    #[test]
+    fn an_input_with_nothing_plugged_in_is_no_fallback() {
+        use PortAvailable::{No, Unknown, Yes};
+        assert!(!usable_ports([No, No, No].into_iter()));
+        assert!(usable_ports([No, Yes].into_iter()));
+        assert!(usable_ports([Unknown].into_iter()));
+        assert!(usable_ports([].into_iter()));
+    }
+
+    #[test]
+    fn only_a_usable_module_with_our_fifo_is_kept() {
+        let ours = (
+            7,
+            "source_name=AirPodsHiRes file=/run/user/1/x.fifo format=s16le \
+             device.description=\"AirPods Pro\""
+                .to_string(),
+        );
+        let other = (9, "source_name=AirPodsHiRes file=/tmp/old.fifo format=s16le".to_string());
+        let modules = [other.clone(), ours.clone()];
+        let fifo = "/run/user/1/x.fifo";
+        assert_eq!(sort_leftovers(&modules, fifo, true, "AirPods Pro"), (Some(7), vec![9]));
+        // Source or FIFO gone: nothing to keep.
+        assert_eq!(sort_leftovers(&modules, fifo, false, "AirPods Pro"), (None, vec![9, 7]));
+        assert_eq!(
+            sort_leftovers(std::slice::from_ref(&ours), fifo, true, "AirPods Pro"),
+            (Some(7), vec![])
+        );
+        // Renamed since: the module left behind is not adopted under the new name.
+        assert_eq!(sort_leftovers(&[ours], fifo, true, "AirPods Max"), (None, vec![7]));
+    }
+
+    /// Without a sound server (the tests run without one) nothing may look
+    /// idle or missing: that would allow adding or removing a mic mid-call.
+    #[test]
+    fn an_unreachable_sound_server_is_not_taken_for_idle() {
+        if std::env::var("PULSE_SERVER").as_deref() != Ok("unix:/nonexistent") {
+            return; // only in the sandbox: don't talk to a real one
+        }
+        assert!(super::any_recorder());
+        assert!(!super::source_missing(super::SOURCE_NAME));
+        assert!(matches!(super::VirtualMic::adopt("AirPods"), super::Adopted::NotNow));
     }
 }

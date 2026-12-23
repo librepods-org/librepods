@@ -168,6 +168,14 @@ impl AirPodsDevice {
         let aacp_manager_clone = aacp_manager.clone();
         spawn_for_connection(&aacp_manager, async move {
             while let Some((id, value)) = command_rx.recv().await {
+                // From the tray: the user's choice, which the
+                // hi-res mic must not undo when a capture ends.
+                if id == ControlCommandIdentifiers::ConversationDetectConfig {
+                    aacp_manager_clone
+                        .set_conversation_detection_by_user(value.first() == Some(&0x01))
+                        .await;
+                    continue;
+                }
                 if let Err(e) = aacp_manager_clone.send_control_command(id, &value).await {
                     log::error!("Failed to send control command: {}", e);
                 }

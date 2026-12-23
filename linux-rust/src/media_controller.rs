@@ -42,9 +42,11 @@ struct MediaControllerState {
     local_mac: String,
     is_playing: bool,
     paused_by_app_services: Vec<String>,
+    /// When we paused them.
+    paused_at: Option<std::time::Instant>,
     device_index: Option<u32>,
     cached_a2dp_profile: String,
-    old_in_ear_data: Vec<bool>,
+    worn: WornTracker,
     ear_detection_enabled: bool,
     /// Playback streams that were on the AirPods when we switched the card off,
     /// moved back when the card comes back.
@@ -74,9 +76,10 @@ impl MediaControllerState {
             local_mac: String::new(),
             is_playing: false,
             paused_by_app_services: Vec::new(),
+            paused_at: None,
             device_index: None,
             cached_a2dp_profile: String::new(),
-            old_in_ear_data: vec![false, false],
+            worn: WornTracker::default(),
             ear_detection_enabled: true,
             saved_streams: Vec::new(),
             mic_was_active: false,
@@ -170,6 +173,16 @@ impl MediaController {
             let mut state = self.state.lock().await;
             let was_playing = state.is_playing;
             state.is_playing = is_playing;
+            if !was_playing
+                && is_playing
+                && !state.paused_by_app_services.is_empty()
+                && started_by_user(state.paused_at.map(|t| t.elapsed()))
+            {
+                // The user went on listening on something else: don't start
+                // the old player as well when the buds are back in.
+                debug!("Playback started by the user; not resuming what we paused");
+                state.paused_by_app_services.clear();
+            }
             let was_mic_active = std::mem::replace(&mut state.mic_was_active, mic_active);
             let other_was_active = std::mem::replace(&mut state.other_was_active, other_active);
             if other_active {
@@ -195,6 +208,8 @@ impl MediaController {
                     "Other device released the AirPods during a call or playback",
                 )
                 .await;
+                // It may have interrupted the mic stream.
+                aacp_manager.retry_mic_stream();
             }
         }
     }
@@ -280,7 +295,7 @@ impl MediaController {
             Err(_) => return false,
         };
         Self::list_mpris_services(&conn).iter().any(|service| {
-            let proxy = conn.with_proxy(service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+            let proxy = conn.with_proxy(service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
             proxy
                 .get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus")
                 .map(|s| s == "Playing")
@@ -313,14 +328,15 @@ impl MediaController {
             old_in_ear_data, new_in_ear_data
         );
 
-        {
+        let ear_change = {
             let mut state = self.state.lock().await;
-            state.old_in_ear_data = new_in_ear_data.clone();
+            let change = state.worn.update(new_in_ear_data.iter().any(|&b| b));
             if !state.ear_detection_enabled {
                 debug!("Ear detection disabled, skipping");
                 return;
             }
-        }
+            change
+        };
 
         let settings = crate::utils::AppSettings::load();
         let mut actions = ear_actions(
@@ -362,6 +378,7 @@ impl MediaController {
         if actions.deactivate_a2dp {
             // Debounced: adjusting a bud briefly reports both out. Media is
             // already paused; only switch the output if nobody put a bud back.
+            // A bud that went in and out again meanwhile started a new wait.
             let controller = self.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(AUDIO_OFF_DEBOUNCE).await;
@@ -382,7 +399,7 @@ impl MediaController {
                             let state = controller.state.lock().await;
                             (
                                 state.connection_ended,
-                                !state.old_in_ear_data.iter().any(|&b| b),
+                                state.worn.still_out_since(ear_change),
                             )
                         };
                         if ended {
@@ -525,7 +542,7 @@ impl MediaController {
                 let proxy = conn.with_proxy(
                     &service,
                     "/org/mpris/MediaPlayer2",
-                    Duration::from_secs(5),
+                    MPRIS_TIMEOUT,
                 );
 
                 if let Ok(playback_status) =
@@ -557,6 +574,7 @@ impl MediaController {
             info!("Paused {} media player(s) via DBus", paused_services.len());
             let mut state = self.state.lock().await;
             state.paused_by_app_services = paused_services;
+            state.paused_at = Some(std::time::Instant::now());
             state.is_playing = false;
         } else {
             info!("No playing media players found to pause");
@@ -575,7 +593,7 @@ impl MediaController {
 
             for service in Self::list_mpris_services(&conn) {
                 let proxy =
-                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
                 if let Ok(playback_status) =
                     proxy.get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus")
                     && playback_status == "Playing"
@@ -610,7 +628,8 @@ impl MediaController {
 
     async fn resume(&self) {
         debug!("Resuming playback");
-        let services = self.state.lock().await.paused_by_app_services.clone();
+        // Taken, not copied: whatever happens now, they are dealt with.
+        let services = std::mem::take(&mut self.state.lock().await.paused_by_app_services);
 
         if services.is_empty() {
             debug!("No services to resume");
@@ -625,7 +644,13 @@ impl MediaController {
             let mut resumed_count = 0;
             for service in services {
                 let proxy =
-                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
+                // Closed or stopped by the user meanwhile, or playing already.
+                let status = proxy.get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus");
+                if !matches!(status.as_deref(), Ok("Paused")) {
+                    info!("Not resuming {}: it isn't paused any more", service);
+                    continue;
+                }
                 if proxy
                     .method_call::<(), _, &str, &str>("org.mpris.MediaPlayer2.Player", "Play", ())
                     .is_ok()
@@ -643,9 +668,6 @@ impl MediaController {
 
         if resumed_count > 0 {
             info!("Resumed {} media player(s) via DBus", resumed_count);
-            self.state.lock().await.paused_by_app_services.clear();
-        } else {
-            error!("Failed to resume any media players via DBus");
         }
     }
 
@@ -734,9 +756,17 @@ impl MediaController {
     }
 
     /// Restart WirePlumber only as a last resort: it drops every audio stream
-    /// (including an ongoing call), so never during hi-res capture and at most
-    /// once per WIREPLUMBER_RESTART_COOLDOWN across the whole process.
+    /// (including an ongoing call), so only if the user opted in, never during
+    /// hi-res capture and at most once per WIREPLUMBER_RESTART_COOLDOWN across
+    /// the whole process.
     async fn restart_wire_plumber_last_resort(&self) -> bool {
+        if !crate::utils::AppSettings::load().wireplumber_restart {
+            warn!(
+                "Not restarting WirePlumber (it would cut every app's audio); \
+                 set \"wireplumber_restart\": true in app_settings.json to allow it"
+            );
+            return false;
+        }
         if crate::audio::hires_mic::any_capture_active() {
             warn!("Not restarting WirePlumber during an active mic capture");
             return false;
@@ -1006,7 +1036,7 @@ impl MediaController {
 
             for service in &services {
                 let proxy =
-                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
                 if let Ok(status) =
                     proxy.get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus")
                 {
@@ -1021,7 +1051,7 @@ impl MediaController {
 
             if let Some(service) = playing.or(fallback) {
                 let proxy =
-                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
                 if proxy
                     .method_call::<(), _, &str, &str>(
                         "org.mpris.MediaPlayer2.Player",
@@ -1146,7 +1176,7 @@ impl MediaController {
         let proxy = conn.with_proxy(
             "org.freedesktop.DBus",
             "/org/freedesktop/DBus",
-            Duration::from_secs(5),
+            MPRIS_TIMEOUT,
         );
 
         let (names,): (Vec<String>,) =
@@ -1162,6 +1192,18 @@ impl MediaController {
             })
             .collect()
     }
+}
+
+/// Limit for each request to a media player. A hung one delays the handling of
+/// ear and button events by this much.
+const MPRIS_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Players can report "Playing" once more right after we paused them. Playback
+/// starting later than this was started by the user.
+const PAUSE_SETTLE: Duration = Duration::from_secs(3);
+
+fn started_by_user(since_our_pause: Option<Duration>) -> bool {
+    since_our_pause.is_some_and(|t| t >= PAUSE_SETTLE)
 }
 
 /// ~8 s of 500 ms attempts waiting for the bluez card and its A2DP profiles.
@@ -1200,6 +1242,29 @@ impl MediaController {
             card::move_streams_to_card(&streams, card_index, Duration::from_secs(3))
         })
         .await;
+    }
+}
+
+/// Whether a bud is in an ear, and which change led to that. A delayed "switch
+/// the audio off" only acts if nothing changed since it was scheduled.
+#[derive(Debug, Default)]
+struct WornTracker {
+    worn: bool,
+    changes: u64,
+}
+
+impl WornTracker {
+    /// Note the latest report; returns the number of the current change.
+    fn update(&mut self, worn: bool) -> u64 {
+        if worn != self.worn {
+            self.worn = worn;
+            self.changes += 1;
+        }
+        self.changes
+    }
+
+    fn still_out_since(&self, change: u64) -> bool {
+        !self.worn && self.changes == change
     }
 }
 
@@ -1250,7 +1315,7 @@ fn ear_actions(
 
 #[cfg(test)]
 mod tests {
-    use super::{EarActions, ear_actions};
+    use super::{EarActions, PAUSE_SETTLE, WornTracker, ear_actions, started_by_user};
 
     const BOTH: [bool; 2] = [true, true];
     const ONE: [bool; 2] = [true, false];
@@ -1285,6 +1350,38 @@ mod tests {
             let a = ear_actions(&NONE, &new, true, false);
             assert!(a.activate_a2dp && a.resume && !a.pause);
         }
+    }
+
+    #[test]
+    fn a_new_removal_restarts_the_wait() {
+        let mut worn = WornTracker::default();
+        worn.update(true);
+        let first = worn.update(false);
+        assert!(worn.still_out_since(first));
+        // Repeated "both out" reports don't restart it.
+        assert_eq!(worn.update(false), first);
+        assert!(worn.still_out_since(first));
+        // In and out again: only the latest removal's timer may act.
+        worn.update(true);
+        assert!(!worn.still_out_since(first));
+        let second = worn.update(false);
+        assert!(!worn.still_out_since(first));
+        assert!(worn.still_out_since(second));
+    }
+
+    #[test]
+    fn only_later_playback_counts_as_started_by_the_user() {
+        use std::time::Duration;
+        assert!(!started_by_user(None));
+        assert!(!started_by_user(Some(Duration::from_millis(500))));
+        assert!(started_by_user(Some(PAUSE_SETTLE)));
+    }
+
+    #[test]
+    fn connecting_unworn_counts_as_out() {
+        let mut worn = WornTracker::default();
+        let change = worn.update(false);
+        assert!(worn.still_out_since(change));
     }
 
     #[test]
