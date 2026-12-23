@@ -124,6 +124,18 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            if (!BuildConfig.PLAY_BUILD) {
+                StyledListItem(
+                    contentText = "Phone and watch updates",
+                    onClick = {
+                        context.startActivity(Intent().setClassName(
+                            context, "org.librepods.updates.UpdateActivity"
+                        ))
+                    }
+                )
+            }
+            if (!BuildConfig.PLAY_BUILD) Spacer(modifier = Modifier.height(16.dp))
+
             if (!state.isPremium && state.state.hasConnectedToAACP) {
                 StyledButton(
                     onClick = navigateToPurchase,
@@ -354,17 +366,6 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             AppInfoCard(navigateToReleaseNotesScreen)
-            if (!BuildConfig.PLAY_BUILD) {
-                StyledListItem(
-                    contentText = "Phone and watch updates",
-                    onClick = {
-                        context.startActivity(Intent().setClassName(
-                            context, "org.librepods.updates.UpdateActivity"
-                        ))
-                    }
-                )
-            }
-
             Spacer(modifier = Modifier.height(16.dp))
 
             StyledListItem(

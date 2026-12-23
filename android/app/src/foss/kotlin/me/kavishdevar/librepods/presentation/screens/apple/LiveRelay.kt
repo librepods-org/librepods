@@ -1,6 +1,7 @@
 package me.kavishdevar.librepods.presentation.screens.apple
 
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock.elapsedRealtime
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -153,6 +154,13 @@ internal fun RelayControl(device: AppleDevice) {
                 if (running) LiveRelay.stop() else LiveRelay.begin(context,device,rename)
             },modifier = Modifier.fillMaxWidth()) {
                 Text(if (running) "Stop relay" else "Start relay")
+            }
+            TextButton(onClick = {
+                context.startActivity(Intent()
+                    .setClassName(context, "org.librepods.updates.UpdateActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },modifier = Modifier.fillMaxWidth()) {
+                Text("Watch setup and updates")
             }
         }
     }
