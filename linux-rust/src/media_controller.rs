@@ -42,6 +42,8 @@ struct MediaControllerState {
     local_mac: String,
     is_playing: bool,
     paused_by_app_services: Vec<String>,
+    /// When we paused them.
+    paused_at: Option<std::time::Instant>,
     device_index: Option<u32>,
     cached_a2dp_profile: String,
     worn: WornTracker,
@@ -74,6 +76,7 @@ impl MediaControllerState {
             local_mac: String::new(),
             is_playing: false,
             paused_by_app_services: Vec::new(),
+            paused_at: None,
             device_index: None,
             cached_a2dp_profile: String::new(),
             worn: WornTracker::default(),
@@ -170,6 +173,16 @@ impl MediaController {
             let mut state = self.state.lock().await;
             let was_playing = state.is_playing;
             state.is_playing = is_playing;
+            if !was_playing
+                && is_playing
+                && !state.paused_by_app_services.is_empty()
+                && started_by_user(state.paused_at.map(|t| t.elapsed()))
+            {
+                // The user went on listening on something else: don't start
+                // the old player as well when the buds are back in.
+                debug!("Playback started by the user; not resuming what we paused");
+                state.paused_by_app_services.clear();
+            }
             let was_mic_active = std::mem::replace(&mut state.mic_was_active, mic_active);
             let other_was_active = std::mem::replace(&mut state.other_was_active, other_active);
             if other_active {
@@ -282,7 +295,7 @@ impl MediaController {
             Err(_) => return false,
         };
         Self::list_mpris_services(&conn).iter().any(|service| {
-            let proxy = conn.with_proxy(service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+            let proxy = conn.with_proxy(service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
             proxy
                 .get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus")
                 .map(|s| s == "Playing")
@@ -525,7 +538,7 @@ impl MediaController {
                 let proxy = conn.with_proxy(
                     &service,
                     "/org/mpris/MediaPlayer2",
-                    Duration::from_secs(5),
+                    MPRIS_TIMEOUT,
                 );
 
                 if let Ok(playback_status) =
@@ -557,6 +570,7 @@ impl MediaController {
             info!("Paused {} media player(s) via DBus", paused_services.len());
             let mut state = self.state.lock().await;
             state.paused_by_app_services = paused_services;
+            state.paused_at = Some(std::time::Instant::now());
             state.is_playing = false;
         } else {
             info!("No playing media players found to pause");
@@ -575,7 +589,7 @@ impl MediaController {
 
             for service in Self::list_mpris_services(&conn) {
                 let proxy =
-                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
                 if let Ok(playback_status) =
                     proxy.get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus")
                     && playback_status == "Playing"
@@ -610,7 +624,8 @@ impl MediaController {
 
     async fn resume(&self) {
         debug!("Resuming playback");
-        let services = self.state.lock().await.paused_by_app_services.clone();
+        // Taken, not copied: whatever happens now, they are dealt with.
+        let services = std::mem::take(&mut self.state.lock().await.paused_by_app_services);
 
         if services.is_empty() {
             debug!("No services to resume");
@@ -625,7 +640,13 @@ impl MediaController {
             let mut resumed_count = 0;
             for service in services {
                 let proxy =
-                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(&service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
+                // Closed or stopped by the user meanwhile, or playing already.
+                let status = proxy.get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus");
+                if !matches!(status.as_deref(), Ok("Paused")) {
+                    info!("Not resuming {}: it isn't paused any more", service);
+                    continue;
+                }
                 if proxy
                     .method_call::<(), _, &str, &str>("org.mpris.MediaPlayer2.Player", "Play", ())
                     .is_ok()
@@ -643,9 +664,6 @@ impl MediaController {
 
         if resumed_count > 0 {
             info!("Resumed {} media player(s) via DBus", resumed_count);
-            self.state.lock().await.paused_by_app_services.clear();
-        } else {
-            error!("Failed to resume any media players via DBus");
         }
     }
 
@@ -1014,7 +1032,7 @@ impl MediaController {
 
             for service in &services {
                 let proxy =
-                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
                 if let Ok(status) =
                     proxy.get::<String>("org.mpris.MediaPlayer2.Player", "PlaybackStatus")
                 {
@@ -1029,7 +1047,7 @@ impl MediaController {
 
             if let Some(service) = playing.or(fallback) {
                 let proxy =
-                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", Duration::from_secs(5));
+                    conn.with_proxy(service, "/org/mpris/MediaPlayer2", MPRIS_TIMEOUT);
                 if proxy
                     .method_call::<(), _, &str, &str>(
                         "org.mpris.MediaPlayer2.Player",
@@ -1154,7 +1172,7 @@ impl MediaController {
         let proxy = conn.with_proxy(
             "org.freedesktop.DBus",
             "/org/freedesktop/DBus",
-            Duration::from_secs(5),
+            MPRIS_TIMEOUT,
         );
 
         let (names,): (Vec<String>,) =
@@ -1170,6 +1188,18 @@ impl MediaController {
             })
             .collect()
     }
+}
+
+/// Limit for each request to a media player. A hung one delays the handling of
+/// ear and button events by this much.
+const MPRIS_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Players can report "Playing" once more right after we paused them. Playback
+/// starting later than this was started by the user.
+const PAUSE_SETTLE: Duration = Duration::from_secs(3);
+
+fn started_by_user(since_our_pause: Option<Duration>) -> bool {
+    since_our_pause.is_some_and(|t| t >= PAUSE_SETTLE)
 }
 
 /// ~8 s of 500 ms attempts waiting for the bluez card and its A2DP profiles.
@@ -1281,7 +1311,7 @@ fn ear_actions(
 
 #[cfg(test)]
 mod tests {
-    use super::{EarActions, WornTracker, ear_actions};
+    use super::{EarActions, PAUSE_SETTLE, WornTracker, ear_actions, started_by_user};
 
     const BOTH: [bool; 2] = [true, true];
     const ONE: [bool; 2] = [true, false];
@@ -1333,6 +1363,14 @@ mod tests {
         let second = worn.update(false);
         assert!(!worn.still_out_since(first));
         assert!(worn.still_out_since(second));
+    }
+
+    #[test]
+    fn only_later_playback_counts_as_started_by_the_user() {
+        use std::time::Duration;
+        assert!(!started_by_user(None));
+        assert!(!started_by_user(Some(Duration::from_millis(500))));
+        assert!(started_by_user(Some(PAUSE_SETTLE)));
     }
 
     #[test]

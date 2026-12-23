@@ -528,6 +528,9 @@ async fn monitor_loop(
                         && aacp.conversation_detection_enabled().await
                     {
                         old_convo_state = Some(true);
+                        // Noted before switching it off, so that the next
+                        // connection restores it even if we crash meanwhile.
+                        set_convo_restore_pending(true);
                         aacp.set_conversation_detection(false).await;
                     }
                 }
@@ -637,11 +640,12 @@ async fn monitor_loop(
         }
     }
 
+    // Also without a capture: a restart after a stall may have failed.
+    if let Some(prev) = old_convo_state.take() {
+        restore_conversation_detection(&aacp, prev).await;
+    }
     if let Some(c) = capture.take() {
         stop_capture(c, &aacp).await;
-        if let Some(prev) = old_convo_state.take() {
-            restore_conversation_detection(&aacp, prev).await;
-        }
         // The AirPods are still connected (LibrePods is exiting, or the monitor
         // is being replaced): the STOP needs its A2DP reset like any other, or
         // they keep playing from one earbud. Done here rather than scheduled,
@@ -1226,11 +1230,19 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 async fn restore_conversation_detection(aacp: &AACPManager, enabled: bool) {
     if aacp.take_convo_user_changed() {
         info!("[hires] conversation awareness was changed by the user; not restoring it");
+        set_convo_restore_pending(false);
         return;
     }
-    if !aacp.set_conversation_detection(enabled).await && enabled {
+    let restored = aacp.set_conversation_detection(enabled).await;
+    if !restored && enabled {
         info!("[hires] AirPods gone; will restore conversation awareness on next connect");
-        crate::utils::AppSettings::update(|s| s.convo_restore_pending = true);
+    }
+    set_convo_restore_pending(!restored && enabled);
+}
+
+fn set_convo_restore_pending(pending: bool) {
+    if crate::utils::AppSettings::load().convo_restore_pending != pending {
+        crate::utils::AppSettings::update(|s| s.convo_restore_pending = pending);
     }
 }
 

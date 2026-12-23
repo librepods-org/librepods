@@ -138,7 +138,8 @@ async fn async_main(
     });
     let devices_list: HashMap<String, DeviceData> = serde_json::from_str(&devices_json)
         .unwrap_or_else(|e| {
-            log::error!("Deserialization failed: {}", e);
+            log::error!("Could not read {}: {}", devices_path.display(), e);
+            crate::utils::keep_unreadable_copy(&devices_path);
             HashMap::new()
         });
     for (mac, device_data) in devices_list.iter() {

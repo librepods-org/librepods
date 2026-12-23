@@ -50,6 +50,15 @@ fn write_private(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()>
         .write_all(contents)
 }
 
+/// Keep a copy of a file that can't be parsed: the next save replaces it.
+pub fn keep_unreadable_copy(path: &std::path::Path) {
+    let copy = path.with_extension("json.unreadable");
+    match std::fs::copy(path, &copy) {
+        Ok(_) => log::warn!("A copy of the unreadable file was kept at {}", copy.display()),
+        Err(e) => log::warn!("Could not keep a copy of {}: {}", path.display(), e),
+    }
+}
+
 pub fn ensure_device_registered(mac: &str, name: &str, type_: crate::devices::enums::DeviceType) {
     use crate::devices::enums::DeviceData;
     use std::collections::HashMap;
@@ -257,14 +266,8 @@ impl AppSettings {
                 static WARNED: std::sync::atomic::AtomicBool =
                     std::sync::atomic::AtomicBool::new(false);
                 if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    let backup = path.with_extension("json.unreadable");
-                    let _ = std::fs::copy(&path, &backup);
-                    log::warn!(
-                        "Could not read {} ({}); using defaults. A copy was kept at {}",
-                        path.display(),
-                        e,
-                        backup.display()
-                    );
+                    log::warn!("Could not read {} ({}); using defaults", path.display(), e);
+                    keep_unreadable_copy(&path);
                 }
                 Self::default()
             }
