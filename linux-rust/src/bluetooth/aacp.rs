@@ -328,10 +328,22 @@ pub enum AACPEvent {
     StemPress(StemPressType, StemPressBudType),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct AirPodsLEKeys {
     pub irk: String,
     pub enc_key: String,
+}
+
+/// Never print the keys: with them anyone can recognise and track these
+/// AirPods, and logs get pasted into bug reports.
+impl std::fmt::Debug for AirPodsLEKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let known = |key: &str| if key.is_empty() { "none" } else { "<hidden>" };
+        f.debug_struct("AirPodsLEKeys")
+            .field("irk", &known(&self.irk))
+            .field("enc_key", &known(&self.enc_key))
+            .finish()
+    }
 }
 
 pub struct AACPManagerState {
@@ -990,7 +1002,7 @@ impl AACPManager {
                 if !strings.is_empty() {
                     strings.remove(0);
                 }
-                let info = AirPodsInformation {
+                let mut info = AirPodsInformation {
                     name: strings.first().cloned().unwrap_or_default(),
                     model_number: strings.get(1).cloned().unwrap_or_default(),
                     manufacturer: strings.get(2).cloned().unwrap_or_default(),
@@ -1002,15 +1014,16 @@ impl AACPManager {
                     left_serial_number: strings.get(8).cloned().unwrap_or_default(),
                     right_serial_number: strings.get(9).cloned().unwrap_or_default(),
                     version3: strings.get(10).cloned().unwrap_or_default(),
-                    le_keys: AirPodsLEKeys {
-                        irk: "".to_string(),
-                        enc_key: "".to_string(),
-                    },
+                    le_keys: AirPodsLEKeys::default(),
                 };
                 let mut state = self.state.lock().await;
                 if let Some(mac) = state.airpods_mac
                     && let Some(device_data) = state.devices.get_mut(&mac.to_string())
                 {
+                    // The keys come in a packet of their own; keep the known ones.
+                    if let Some(DeviceInformation::AirPods(old)) = &device_data.information {
+                        info.le_keys = old.le_keys.clone();
+                    }
                     device_data.name = info.name.clone();
                     device_data.information = Some(DeviceInformation::AirPods(info.clone()));
                 }
@@ -1019,7 +1032,11 @@ impl AACPManager {
                 // packet needs it.
                 drop(state);
                 save_devices_json(json).await;
-                info!("Received Information: {:?}", info);
+                // Without the serial numbers.
+                info!(
+                    "Received Information: model {}, firmware {}, hardware {}",
+                    info.model_number, info.version1, info.hardware_revision
+                );
             }
 
             opcodes::PROXIMITY_KEYS_RSP => {
@@ -1037,8 +1054,8 @@ impl AACPManager {
                 for _ in 0..key_count {
                     if offset + 3 >= payload.len() {
                         error!(
-                            "Proximity Keys Response packet too short while parsing keys: {}",
-                            hex::encode(payload)
+                            "Proximity Keys Response packet too short while parsing keys: {} bytes",
+                            payload.len()
                         );
                         return;
                     }
@@ -1047,8 +1064,8 @@ impl AACPManager {
                     offset += 4;
                     if offset + key_length > payload.len() {
                         error!(
-                            "Proximity Keys Response packet too short for key data: {}",
-                            hex::encode(payload)
+                            "Proximity Keys Response packet too short for key data: {} bytes",
+                            payload.len()
                         );
                         return;
                     }
@@ -1056,12 +1073,7 @@ impl AACPManager {
                     keys.push((key_type, key_data));
                     offset += key_length;
                 }
-                info!(
-                    "Received Proximity Keys Response: {:?}",
-                    keys.iter()
-                        .map(|(kt, kd)| (kt, hex::encode(kd)))
-                        .collect::<Vec<_>>()
-                );
+                info!("Received {} proximity key(s)", keys.len());
                 let mut state = self.state.lock().await;
                 for (key_type, key_data) in &keys {
                     if let Some(kt) = ProximityKeyType::from_u8(*key_type)
@@ -1690,6 +1702,38 @@ mod tests {
                 manager.receive_packet(&full[..len]).await;
             }
         }
+    }
+
+    /// The keys arrive in their own packet: an Information packet must not wipe
+    /// the stored ones. And they must not show up in logs.
+    #[tokio::test]
+    async fn keys_survive_information_packets_and_are_not_printed() {
+        use crate::devices::enums::{DeviceData, DeviceInformation, DeviceType};
+        isolate_data_dir();
+        let manager = AACPManager::new();
+        let mac: bluer::Address = "00:11:22:33:44:55".parse().unwrap();
+        {
+            let mut state = manager.state.lock().await;
+            state.airpods_mac = Some(mac);
+            state.devices.insert(
+                mac.to_string(),
+                DeviceData { name: "x".into(), type_: DeviceType::AirPods, information: None },
+            );
+        }
+        let information =
+            packet(opcodes::INFORMATION, b"\x01\x02\x00\x00AirPods\x00Pods\x00A3063\x00Apple Inc.\x00SERIAL\x00");
+        manager.receive_packet(&information).await;
+        manager
+            .receive_packet(&packet(opcodes::PROXIMITY_KEYS_RSP, &[1, 0x01, 0, 4, 0, 0xAA, 0xBB, 0xCC, 0xDD]))
+            .await;
+        manager.receive_packet(&information).await;
+        let state = manager.state.lock().await;
+        let Some(DeviceInformation::AirPods(info)) = &state.devices[&mac.to_string()].information else {
+            panic!("no AirPods information stored");
+        };
+        assert_eq!(info.le_keys.irk, "aabbccdd");
+        let printed = format!("{info:?}");
+        assert!(!printed.contains("aabbccdd") && printed.contains("<hidden>"), "{printed}");
     }
 
     /// Counts announced in a packet must not be trusted beyond its length.
