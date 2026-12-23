@@ -14,7 +14,7 @@ use tokio::task::JoinHandle as TokioHandle;
 
 use crate::audio::eld::{ELD_CHANNELS, ELD_FRAME_SAMPLES, ELD_SAMPLE_RATE, EldDecoder};
 use crate::audio::card::NOT_WORN_GRACE;
-use crate::audio::output::{self, Output, VirtualMic};
+use crate::audio::output::{self, Adopted, Output, VirtualMic};
 use crate::bluetooth::aacp::AACPManager;
 use crate::bluetooth::aacp_audio;
 
@@ -713,6 +713,9 @@ struct SharedMic {
     /// AirPods connection monitors using it (normally 0 or 1; briefly 2 while a
     /// reconnect replaces a stale connection).
     users: u32,
+    /// Since when no AirPods connection uses it (None while one does, or if
+    /// none ever did).
+    idle_since: Option<Instant>,
     /// Bumped on every acquire, so a delayed park only acts on the release it
     /// was scheduled for.
     generation: u64,
@@ -723,8 +726,9 @@ struct SharedMic {
 enum MicState {
     /// It exists; `created` if a new device was just added.
     Ready { created: bool },
-    /// Not created because an app is recording right now: a microphone
-    /// appearing mid-call crashes some apps. Try again later.
+    /// Not created because an app is recording right now, or may be (the sound
+    /// server doesn't answer): a microphone appearing mid-call crashes some
+    /// apps. Try again later.
     Deferred,
     /// The sound server refused or is unreachable.
     Failed,
@@ -779,6 +783,7 @@ static SHARED_MIC: Mutex<SharedMic> = Mutex::new(SharedMic {
     vmic: None,
     parked: None,
     users: 0,
+    idle_since: None,
     generation: 0,
 });
 
@@ -880,12 +885,12 @@ enum DefaultOnUnpark {
 fn default_on_unpark(
     current: Option<&str>,
     fallback: &str,
-    fallback_exists: impl FnOnce() -> bool,
+    fallback_missing: impl FnOnce() -> bool,
 ) -> DefaultOnUnpark {
     match current {
         Some(output::SOURCE_NAME) => DefaultOnUnpark::AlreadyOurs,
         Some(name) if name == fallback => DefaultOnUnpark::Restore,
-        Some(_) if !fallback_exists() => DefaultOnUnpark::Restore,
+        Some(_) if fallback_missing() => DefaultOnUnpark::Restore,
         _ => DefaultOnUnpark::Leave,
     }
 }
@@ -895,7 +900,7 @@ fn default_on_unpark(
 fn unpark(parked: &Parked) {
     if let Some(fallback) = &parked.default_set {
         let current = output::default_source();
-        match default_on_unpark(current.as_deref(), fallback, || output::source_exists(fallback)) {
+        match default_on_unpark(current.as_deref(), fallback, || output::source_missing(fallback)) {
             DefaultOnUnpark::Restore => {
                 if output::set_default_source(output::SOURCE_NAME) {
                     info!("[hires] AirPods mic back; it's the default microphone again");
@@ -921,12 +926,16 @@ fn ensure_mic(mic: &mut SharedMic, description: &str) -> MicState {
         // is worn (see monitor_loop).
         return MicState::Ready { created: false };
     }
-    if let Some(vmic) = VirtualMic::adopt() {
-        // An earlier run may have parked the mic; keep that state so the
-        // monitor can undo it once a bud is worn.
-        mic.vmic = Some(vmic);
-        mic.parked = load_parked();
-        return MicState::Ready { created: false };
+    match VirtualMic::adopt() {
+        Adopted::Mic(vmic) => {
+            // An earlier run may have parked the mic; keep that state so the
+            // monitor can undo it once a bud is worn.
+            mic.vmic = Some(vmic);
+            mic.parked = load_parked();
+            return MicState::Ready { created: false };
+        }
+        Adopted::Nothing => {}
+        Adopted::NotNow => return MicState::Deferred,
     }
     if output::any_recorder() {
         return MicState::Deferred;
@@ -947,6 +956,7 @@ fn ensure_mic(mic: &mut SharedMic, description: &str) -> MicState {
 fn acquire_mic(description: &str) -> MicState {
     let mut mic = shared_mic();
     mic.users += 1;
+    mic.idle_since = None;
     mic.generation += 1;
     let state = ensure_mic(&mut mic, description);
     if state == MicState::Deferred {
@@ -977,6 +987,9 @@ fn park_shared(mic: &mut SharedMic) -> bool {
         || !needs_parking(mic.parked.is_some(), output::default_source().as_deref())
     {
         return false;
+    }
+    if mic.parked.is_some() && output::fallback_source(output::SOURCE_NAME).is_none() {
+        return false; // still nowhere to send apps
     }
     let mut parked = park();
     if let Some(earlier) = mic.parked.take() {
@@ -1009,6 +1022,9 @@ fn unpark_mic() {
 fn leave_mic(remove: bool) -> Option<u64> {
     let mut mic = shared_mic();
     mic.users = mic.users.saturating_sub(1);
+    if mic.users == 0 {
+        mic.idle_since = Some(Instant::now());
+    }
     if remove && mic.users == 0 {
         if !output::any_recorder() {
             remove_mic(&mut mic);
@@ -1056,7 +1072,11 @@ fn remove_mic(mic: &mut SharedMic) {
 /// name someone else's module), so it's forgotten rather than unloaded.
 /// Blocking.
 fn recreate_mic(description: &str) -> MicState {
-    let mut mic = shared_mic();
+    recreate_shared(&mut shared_mic(), description)
+}
+
+/// See recreate_mic. Blocking; call with the lock held.
+fn recreate_shared(mic: &mut SharedMic, description: &str) -> MicState {
     if output::any_recorder() {
         return MicState::Deferred;
     }
@@ -1082,35 +1102,71 @@ fn recreate_mic(description: &str) -> MicState {
 /// now rather than at the first connection, which may well happen in the
 /// middle of a call. Also takes care of a mic left unparked by a run that
 /// crashed: if no AirPods show up, it is parked so apps don't record silence.
-/// False if the mic could not be created yet (an app is recording, or the sound
-/// server isn't reachable) and it's worth trying again.
+/// False if the mic doesn't exist yet (an app is recording, or the sound
+/// server isn't reachable).
 pub async fn prepare_idle_mic(runtime: &tokio::runtime::Handle) -> bool {
-    let prepared = blocking(|| {
+    let checked = blocking(|| {
         let mut mic = shared_mic();
         if mic.users > 0 {
             return None; // a connection's monitor looks after it
         }
-        let state = ensure_mic(&mut mic, &idle_mic_description());
-        Some((state, mic.generation))
+        let description = idle_mic_description();
+        // The sound server may have restarted and dropped it.
+        let state = if mic.vmic.is_some() && output::source_missing(output::SOURCE_NAME) {
+            recreate_shared(&mut mic, &description)
+        } else {
+            ensure_mic(&mut mic, &description)
+        };
+        // Its first DISCONNECT_PARK_DELAY is left to the AirPods to (re)connect.
+        let idle_for = mic.idle_since.get_or_insert_with(Instant::now).elapsed();
+        if matches!(state, MicState::Ready { .. })
+            && idle_for >= DISCONNECT_PARK_DELAY
+            && park_shared(&mut mic)
+        {
+            info!("[hires] no AirPods connected; apps use another microphone");
+        }
+        Some(state)
     })
     .await
     .flatten();
-    let Some((state, generation)) = prepared else {
-        return true;
-    };
-    match state {
-        MicState::Ready { created } => {
+    match checked {
+        None => true,
+        Some(MicState::Ready { created }) => {
             if created {
                 refresh_desktop_default_source(runtime);
             }
-            schedule_park(runtime, generation);
             true
         }
-        MicState::Deferred => {
-            debug!("[hires] an app is recording; '{}' not created yet", output::SOURCE_NAME);
-            false
+        Some(MicState::Deferred | MicState::Failed) => false,
+    }
+}
+
+/// Look after the virtual mic for as long as LibrePods runs, whenever no AirPods
+/// connection does. It is created as early as possible, again after the sound
+/// server dropped it, and it never stays the default while nothing feeds it.
+pub async fn look_after_idle_mic() {
+    /// While the mic exists there is little to do.
+    const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+    /// Waiting for an app to stop recording or for the sound server.
+    const RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
+    let runtime = tokio::runtime::Handle::current();
+    if !enabled_by_config() {
+        remove_idle_mic().await;
+    }
+    let mut waiting_logged = false;
+    loop {
+        let ready = !enabled_by_config() || prepare_idle_mic(&runtime).await;
+        if ready {
+            waiting_logged = false;
+        } else if !waiting_logged {
+            info!(
+                "[hires] can't create the microphone yet (an app is recording, or the \
+                 sound server isn't ready); retrying until it works"
+            );
+            waiting_logged = true;
         }
-        MicState::Failed => false,
+        tokio::time::sleep(if ready { CHECK_INTERVAL } else { RETRY_INTERVAL }).await;
     }
 }
 
@@ -1404,13 +1460,13 @@ mod tests {
     #[test]
     fn unparking_restores_the_default_unless_the_user_changed_it() {
         use DefaultOnUnpark::*;
-        assert_eq!(default_on_unpark(Some("webcam"), "webcam", || true), Restore);
-        assert_eq!(default_on_unpark(Some(SOURCE_NAME), "webcam", || true), AlreadyOurs);
+        assert_eq!(default_on_unpark(Some("webcam"), "webcam", || false), Restore);
+        assert_eq!(default_on_unpark(Some(SOURCE_NAME), "webcam", || false), AlreadyOurs);
         // Another mic was picked while the webcam was still there.
-        assert_eq!(default_on_unpark(Some("headset"), "webcam", || true), Leave);
+        assert_eq!(default_on_unpark(Some("headset"), "webcam", || false), Leave);
         // The webcam was unplugged: the session manager picked the headset.
-        assert_eq!(default_on_unpark(Some("headset"), "webcam", || false), Restore);
-        assert_eq!(default_on_unpark(None, "webcam", || false), Leave);
+        assert_eq!(default_on_unpark(Some("headset"), "webcam", || true), Restore);
+        assert_eq!(default_on_unpark(None, "webcam", || true), Leave);
     }
 
     #[test]

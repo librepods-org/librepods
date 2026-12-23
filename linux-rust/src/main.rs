@@ -159,27 +159,7 @@ async fn async_main(
     // otherwise stay the (silent) default until the AirPods show up. This must
     // not wait for Bluetooth: with the adapter off at login, a call could start
     // first and keep the mic from being created.
-    tokio::spawn(async {
-        if !crate::audio::hires_mic::enabled_by_config() {
-            crate::audio::hires_mic::remove_idle_mic().await;
-            return;
-        }
-        // Retry while the sound server isn't up yet or an app is recording.
-        let runtime = tokio::runtime::Handle::current();
-        let mut logged = false;
-        while crate::audio::hires_mic::enabled_by_config()
-            && !crate::audio::hires_mic::prepare_idle_mic(&runtime).await
-        {
-            if !logged {
-                info!(
-                    "[hires] can't create the microphone yet (an app is recording, or the \
-                     sound server isn't ready); retrying until it works"
-                );
-                logged = true;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        }
-    });
+    tokio::spawn(crate::audio::hires_mic::look_after_idle_mic());
     spawn_open_window_handler(ui_tx.clone());
 
     let tray_handle = if args.no_tray {

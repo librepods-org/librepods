@@ -601,6 +601,12 @@ impl AACPManager {
     }
 
     pub async fn set_hires_mic_enabled(&self, enabled: bool) {
+        // Saved before the mic is removed: look_after_idle_mic goes by the
+        // setting and would create it again.
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::utils::AppSettings::update(|s| s.hires_mic_enabled = enabled)
+        })
+        .await;
         self.hires_enabled.store(enabled, Ordering::Relaxed);
         self.hires_wake.notify_one();
         if self.is_connected() {
