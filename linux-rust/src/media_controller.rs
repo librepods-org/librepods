@@ -195,6 +195,8 @@ impl MediaController {
                     "Other device released the AirPods during a call or playback",
                 )
                 .await;
+                // It may have interrupted the mic stream.
+                aacp_manager.retry_mic_stream();
             }
         }
     }

@@ -25,6 +25,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(400);
 /// If no audio SDUs arrive for this long while a capture is active, the stream
 /// is considered stalled and the capture is torn down and restarted.
 const STALL_TIMEOUT: Duration = Duration::from_millis(2000);
+/// The same for a stream that was just started and hasn't delivered anything
+/// yet: that normally takes a few hundred ms, but up to 4 s was seen.
+const FIRST_AUDIO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the AirPods mic stream keeps running after the last app stopped
 /// recording. Every STOP needs an A2DP reset (a short audible dip), and apps
 /// close and reopen the mic often: push-to-talk dictation does it for every
@@ -33,10 +36,13 @@ const STALL_TIMEOUT: Duration = Duration::from_millis(2000);
 const RECORDER_GONE_GRACE: Duration = Duration::from_secs(60);
 /// Upper bound for the delay between stall restarts that keep failing.
 const MAX_RESTART_BACKOFF: Duration = Duration::from_secs(30);
-/// After this many restarts in a row without audio, stop retrying until the ear
-/// state changes (e.g. the remaining bud doesn't stream its mic); retrying
-/// forever would only churn the AACP channel.
+/// After this many restarts in a row without audio (e.g. the remaining bud
+/// doesn't stream its mic, or a phone holds the AirPods), only retry every
+/// SLOW_RETRY, or at once when the ear state changes or another device lets go
+/// of the AirPods. Never give up for good: the app would record silence until
+/// a bud is taken out.
 const MAX_FAILED_RESTARTS: u32 = 3;
+const SLOW_RETRY: Duration = Duration::from_secs(60);
 /// A restarted stream only counts as recovered (resetting the restart backoff
 /// and the failure count) after delivering audio without a stall for this long.
 /// A STOP + START makes the AirPods re-route their audio and often leaves the
@@ -84,6 +90,49 @@ fn capture_action(
         (true, true) => CaptureAction::Keep,
         (false, true) => CaptureAction::Stop,
         (false, false) => CaptureAction::Idle,
+    }
+}
+
+/// When to restart a stalled mic stream (see MAX_FAILED_RESTARTS).
+struct RestartPolicy {
+    failed: u32,
+    backoff: Duration,
+    next_at: Instant,
+    /// AACPManager::retry_generation() when the last restart was tried.
+    generation: u64,
+}
+
+impl RestartPolicy {
+    fn new(now: Instant) -> Self {
+        RestartPolicy {
+            failed: 0,
+            backoff: STALL_TIMEOUT,
+            next_at: now,
+            generation: 0,
+        }
+    }
+
+    /// The stream is stalled: true if it is to be restarted now.
+    fn restart_due(&mut self, now: Instant, generation: u64) -> bool {
+        if self.failed >= MAX_FAILED_RESTARTS && generation != self.generation {
+            // The situation changed: start over with quick retries.
+            *self = Self::new(now);
+        }
+        if now < self.next_at {
+            return false;
+        }
+        self.failed += 1;
+        self.generation = generation;
+        // Back off if the device keeps not delivering instead of restarting
+        // every couple of seconds.
+        let wait = if self.failed >= MAX_FAILED_RESTARTS {
+            SLOW_RETRY
+        } else {
+            self.backoff
+        };
+        self.backoff = (self.backoff * 2).min(MAX_RESTART_BACKOFF);
+        self.next_at = now + wait;
+        true
     }
 }
 
@@ -196,9 +245,16 @@ impl MicStatus {
         out
     }
 
-    /// Time since the last audio SDU, or None if none has arrived yet.
-    fn since_last_sdu(&self) -> Option<Duration> {
-        self.last_sdu.lock().unwrap().map(|t| t.elapsed())
+    /// How long the running stream has been silent if that is too long: since
+    /// its last audio SDU, or since its start if none has arrived yet.
+    fn stalled_for(&self) -> Option<Duration> {
+        let limit = if self.link.lock().unwrap().prev.is_some() {
+            STALL_TIMEOUT
+        } else {
+            FIRST_AUDIO_TIMEOUT
+        };
+        let silent = self.last_sdu.lock().unwrap().map(|t| t.elapsed())?;
+        (silent > limit).then_some(silent)
     }
 }
 
@@ -287,15 +343,11 @@ async fn monitor_loop(
     let mut capture: Option<Capture> = None;
     // Conversation detection value saved while we override it off for capture.
     let mut old_convo_state: Option<bool> = None;
-    let mut restart_backoff = STALL_TIMEOUT;
-    let mut next_restart_at = Instant::now();
+    let mut restarts = RestartPolicy::new(Instant::now());
     // Earliest next START after one failed (don't retry on every poll).
     let mut next_start_at = Instant::now();
-    let mut failed_restarts: u32 = 0;
     // Since when the current capture has delivered audio without a stall.
     let mut healthy_since: Option<Instant> = None;
-    // Ear generation at which we gave up restarting; retry once it changes.
-    let mut gave_up_at_ear: Option<u64> = None;
     // When the recorder disappeared while capturing (stop grace period).
     let mut recorder_gone_since: Option<Instant> = None;
     let mut source_missing_polls: u32 = 0;
@@ -437,9 +489,12 @@ async fn monitor_loop(
 
         // A stall only counts while a bud is really in: during the not-worn
         // grace the AirPods simply don't send mic audio.
-        let stalled = worn_now
-            && capture.is_some()
-            && status.since_last_sdu().is_some_and(|d| d > STALL_TIMEOUT);
+        let stalled_for = if worn_now && capture.is_some() {
+            status.stalled_for()
+        } else {
+            None
+        };
+        let stalled = stalled_for.is_some();
 
         if stalled || capture.is_none() {
             healthy_since = None;
@@ -483,13 +538,9 @@ async fn monitor_loop(
                 }
                 if worn_now {
                     let since = *healthy_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() >= HEALTHY_STREAM && failed_restarts > 0 {
-                        info!("[hires] mic stream healthy again after {} restart(s)", failed_restarts);
-                    }
-                    if since.elapsed() >= HEALTHY_STREAM {
-                        restart_backoff = STALL_TIMEOUT;
-                        failed_restarts = 0;
-                        gave_up_at_ear = None;
+                    if since.elapsed() >= HEALTHY_STREAM && restarts.failed > 0 {
+                        info!("[hires] mic stream healthy again after {} restart(s)", restarts.failed);
+                        restarts = RestartPolicy::new(Instant::now());
                     }
                 }
             }
@@ -497,35 +548,15 @@ async fn monitor_loop(
                 if app.is_some() {
                     status.set_capture(app);
                 }
-                if let Some(generation) = gave_up_at_ear {
-                    if aacp.ear_generation() == generation {
-                        continue;
-                    }
-                    info!("[hires] ear state changed; retrying the mic stream");
-                    gave_up_at_ear = None;
-                    failed_restarts = 0;
-                    restart_backoff = STALL_TIMEOUT;
-                    next_restart_at = Instant::now();
-                }
-                if failed_restarts >= MAX_FAILED_RESTARTS {
-                    warn!(
-                        "[hires] mic stream still stalling after {} restarts; leaving it \
-                         running and not restarting again until an ear change",
-                        failed_restarts
-                    );
-                    gave_up_at_ear = Some(aacp.ear_generation());
-                    continue;
-                }
-                if Instant::now() >= next_restart_at {
-                    failed_restarts += 1;
+                if restarts.restart_due(Instant::now(), aacp.retry_generation()) {
                     let (_, late, dropped) = status.take_link_stats();
                     warn!(
                         "[hires] no audio from device for {}ms, restarting capture \
                          (attempt {}, next restart no sooner than {}s; {} late SDUs, \
                          {} dropped by LibrePods since the last report)",
-                        STALL_TIMEOUT.as_millis(),
-                        failed_restarts,
-                        restart_backoff.as_secs(),
+                        stalled_for.unwrap_or_default().as_millis(),
+                        restarts.failed,
+                        restarts.next_at.saturating_duration_since(Instant::now()).as_secs(),
                         late,
                         dropped
                     );
@@ -538,11 +569,6 @@ async fn monitor_loop(
                         schedule_a2dp_reset(&addr);
                         next_start_at = Instant::now() + STALL_TIMEOUT;
                     }
-                    // Back off if the device keeps not delivering (e.g. another
-                    // device holds the AirPods' mic) instead of restarting every
-                    // couple of seconds.
-                    next_restart_at = Instant::now() + restart_backoff;
-                    restart_backoff = (restart_backoff * 2).min(MAX_RESTART_BACKOFF);
                 }
             }
             // Disabled, recorder gone, or no bud worn (past the grace): end the
@@ -567,9 +593,7 @@ async fn monitor_loop(
                     restore_conversation_detection(&aacp, prev).await;
                 }
                 status.reset();
-                restart_backoff = STALL_TIMEOUT;
-                failed_restarts = 0;
-                gave_up_at_ear = None;
+                restarts = RestartPolicy::new(Instant::now());
                 recorder_gone_since = None;
             }
             CaptureAction::Idle => {
@@ -1324,7 +1348,8 @@ fn spawn_decode_thread(
 #[cfg(test)]
 mod tests {
     use super::{
-        CaptureAction, DefaultOnUnpark, Parked, capture_action, carried_over, default_on_unpark,
+        FIRST_AUDIO_TIMEOUT, MAX_FAILED_RESTARTS, MicStatus, RestartPolicy, SLOW_RETRY,
+        STALL_TIMEOUT, CaptureAction, DefaultOnUnpark, Parked, capture_action, carried_over, default_on_unpark,
         needs_parking,
     };
     use crate::audio::output::SOURCE_NAME;
@@ -1409,6 +1434,53 @@ mod tests {
         assert_eq!(capture_action(true, false, true, true, false), CaptureAction::Stop);
         // Feature disabled mid-capture.
         assert_eq!(capture_action(false, true, true, true, false), CaptureAction::Stop);
+    }
+
+    #[test]
+    fn a_stalled_stream_is_retried_slowly_but_for_ever() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut policy = RestartPolicy::new(start);
+        // Stalled for an hour, checked every 100 ms.
+        let tried: Vec<Duration> = (0..36_000)
+            .map(|i| Duration::from_millis(100 * i))
+            .filter(|t| policy.restart_due(start + *t, 1))
+            .collect();
+        assert_eq!(tried[0], Duration::ZERO);
+        assert!(tried[MAX_FAILED_RESTARTS as usize - 1] <= Duration::from_secs(10));
+        let gaps: Vec<Duration> = tried.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps[MAX_FAILED_RESTARTS as usize - 1..].iter().all(|g| *g == SLOW_RETRY));
+        assert!(tried.len() > 55, "gave up after {} tries", tried.len());
+    }
+
+    #[test]
+    fn a_change_ends_the_slow_retries() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut policy = RestartPolicy::new(start);
+        for s in [0, 5, 10] {
+            assert!(policy.restart_due(at(s), 1));
+        }
+        assert!(!policy.restart_due(at(20), 1));
+        // The phone let go of the AirPods, or a bud was moved.
+        assert!(policy.restart_due(at(21), 2));
+        assert_eq!(policy.failed, 1);
+    }
+
+    #[test]
+    fn a_new_stream_gets_longer_to_deliver_its_first_audio() {
+        use std::time::Instant;
+        let status = MicStatus::new();
+        assert_eq!(status.stalled_for(), None);
+        status.start_stall_timer();
+        let ago = Instant::now() - (STALL_TIMEOUT + FIRST_AUDIO_TIMEOUT) / 2;
+        *status.last_sdu.lock().unwrap() = Some(ago);
+        assert_eq!(status.stalled_for(), None);
+        // The same silence after audio had been arriving is a stall.
+        status.mark_sdu();
+        *status.last_sdu.lock().unwrap() = Some(ago);
+        assert!(status.stalled_for().is_some());
     }
 
     #[test]

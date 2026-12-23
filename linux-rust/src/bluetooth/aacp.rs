@@ -407,7 +407,7 @@ pub struct AACPManager {
     /// they don't pile up across reconnects.
     connected: Arc<watch::Sender<bool>>,
     /// Incremented on every ear-detection report.
-    ear_generation: Arc<AtomicU64>,
+    retry_generation: Arc<AtomicU64>,
     /// The AirPods have sent something on this connection.
     heard_from: Arc<AtomicBool>,
     /// The user changed conversation awareness while a capture had it
@@ -433,7 +433,7 @@ impl AACPManager {
             mic_status: crate::audio::hires_mic::MicStatus::new(),
             runtime: tokio::runtime::Handle::current(),
             connected: Arc::new(watch::channel(false).0),
-            ear_generation: Arc::new(AtomicU64::new(0)),
+            retry_generation: Arc::new(AtomicU64::new(0)),
             heard_from: Arc::new(AtomicBool::new(false)),
             convo_user_changed: Arc::new(AtomicBool::new(false)),
             audio_tx: Arc::new(std::sync::Mutex::new(None)),
@@ -486,9 +486,17 @@ impl AACPManager {
         })
     }
 
-    /// Changes whenever the AirPods report a new ear-detection state.
-    pub fn ear_generation(&self) -> u64 {
-        self.ear_generation.load(Ordering::Relaxed)
+    /// Changes whenever a mic stream that stopped delivering is worth another
+    /// try: on every ear report, and when another device lets go of the AirPods.
+    pub fn retry_generation(&self) -> u64 {
+        self.retry_generation.load(Ordering::Relaxed)
+    }
+
+    /// Another device stopped using the AirPods: have the hi-res monitor retry a
+    /// stalled mic stream now.
+    pub fn retry_mic_stream(&self) {
+        self.retry_generation.fetch_add(1, Ordering::Relaxed);
+        self.hires_wake.notify_one();
     }
 
     /// Resolves once this connection has ended (immediately if it never came up).
@@ -962,7 +970,7 @@ impl AACPManager {
                     state.ear_detection_status
                 );
                 drop(state);
-                self.ear_generation.fetch_add(1, Ordering::Relaxed);
+                self.retry_generation.fetch_add(1, Ordering::Relaxed);
                 // The hi-res monitor ties capture to "a bud is in an ear"; re-check now.
                 self.hires_wake.notify_one();
             }
