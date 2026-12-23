@@ -714,6 +714,9 @@ struct SharedMic {
     vmic: Option<VirtualMic>,
     /// Some while parked.
     parked: Option<Parked>,
+    /// The mic we tried to make the default when parking although ours stayed
+    /// the default.
+    refused: Option<String>,
     /// AirPods connection monitors using it (normally 0 or 1; briefly 2 while a
     /// reconnect replaces a stale connection).
     users: u32,
@@ -786,6 +789,7 @@ impl Parked {
 static SHARED_MIC: Mutex<SharedMic> = Mutex::new(SharedMic {
     vmic: None,
     parked: None,
+    refused: None,
     users: 0,
     idle_since: None,
     generation: 0,
@@ -873,6 +877,13 @@ fn park() -> Parked {
 /// our mic isn't the default.
 fn needs_parking(parked: bool, default_source: Option<&str>) -> bool {
     !parked || default_source == Some(output::SOURCE_NAME)
+}
+
+/// Whether to park again after our mic became the default once more. Not without
+/// another mic to use, nor with the one the session manager refused last time:
+/// this is checked every few seconds, and would go on for ever.
+fn worth_parking_again(fallback: Option<&str>, refused: Option<&str>) -> bool {
+    fallback.is_some() && fallback != refused
 }
 
 /// What to do with the default mic when unparking.
@@ -987,15 +998,29 @@ fn park_mic() {
 /// Park the mic unless it is parked already. Returns whether it had to be.
 /// Blocking; call with the lock held.
 fn park_shared(mic: &mut SharedMic) -> bool {
-    if mic.vmic.is_none()
-        || !needs_parking(mic.parked.is_some(), output::default_source().as_deref())
+    if mic.vmic.is_none() {
+        return false;
+    }
+    if !needs_parking(mic.parked.is_some(), output::default_source().as_deref()) {
+        mic.refused = None;
+        return false;
+    }
+    if mic.parked.is_some()
+        && !worth_parking_again(
+            output::fallback_source(output::SOURCE_NAME).as_deref(),
+            mic.refused.as_deref(),
+        )
     {
         return false;
     }
-    if mic.parked.is_some() && output::fallback_source(output::SOURCE_NAME).is_none() {
-        return false; // still nowhere to send apps
-    }
     let mut parked = park();
+    mic.refused = None;
+    if let Some(chosen) = &parked.default_set
+        && output::default_source().as_deref() == Some(output::SOURCE_NAME)
+    {
+        warn!("[hires] the system didn't accept {} as the default microphone", chosen);
+        mic.refused = Some(chosen.clone());
+    }
     if let Some(earlier) = mic.parked.take() {
         parked.default_set = parked.default_set.or(earlier.default_set);
         for recorder in earlier.moved {
@@ -1418,7 +1443,7 @@ mod tests {
     use super::{
         FIRST_AUDIO_TIMEOUT, MAX_FAILED_RESTARTS, MicStatus, RestartPolicy, SLOW_RETRY,
         STALL_TIMEOUT, CaptureAction, DefaultOnUnpark, Parked, capture_action, carried_over, default_on_unpark,
-        needs_parking,
+        needs_parking, worth_parking_again,
     };
     use crate::audio::output::SOURCE_NAME;
     use crate::audio::output::Recorder;
@@ -1467,6 +1492,12 @@ mod tests {
         assert!(needs_parking(true, Some(SOURCE_NAME)));
         // Can't tell: leave it alone.
         assert!(!needs_parking(true, None));
+
+        // But not over and over with a mic the system doesn't accept.
+        assert!(worth_parking_again(Some("webcam"), None));
+        assert!(!worth_parking_again(Some("jack"), Some("jack")));
+        assert!(worth_parking_again(Some("webcam"), Some("jack")));
+        assert!(!worth_parking_again(None, None));
     }
 
     #[test]

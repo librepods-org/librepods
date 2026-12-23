@@ -2,7 +2,7 @@
 
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::context::{Context, FlagSet as ContextFlagSet};
-use libpulse_binding::def::Retval;
+use libpulse_binding::def::{PortAvailable, Retval};
 use libpulse_binding::mainloop::standard::{IterateResult, Mainloop};
 use libpulse_binding::operation::{Operation, State as OperationState};
 use log::{debug, error, info, warn};
@@ -617,7 +617,8 @@ pub fn set_default_source(name: &str) -> bool {
 
 /// The microphone to send apps to while ours can't deliver audio: the real
 /// (non-monitor) source with the highest session priority other than `exclude`,
-/// i.e. the one the session manager would fall back to.
+/// i.e. the one the session manager would fall back to. Like the session manager,
+/// it skips an input with nothing plugged in.
 pub fn fallback_source(exclude: &str) -> Option<String> {
     let (mut mainloop, context) = connect()?;
     let best: Rc<RefCell<Option<(i64, String)>>> = Rc::new(RefCell::new(None));
@@ -627,6 +628,7 @@ pub fn fallback_source(exclude: &str) -> Option<String> {
         move |result| {
             if let ListResult::Item(item) = result
                 && item.monitor_of_sink.is_none()
+                && usable_ports(item.ports.iter().map(|p| p.available))
                 && let Some(name) = item.name.as_ref()
                 && *name != *exclude
             {
@@ -647,6 +649,13 @@ pub fn fallback_source(exclude: &str) -> Option<String> {
     mainloop.quit(Retval(0));
     let result = best.borrow().clone().map(|(_, name)| name);
     result
+}
+
+/// Whether a device can be used, going by its ports: not if they all report that
+/// nothing is plugged in. The session manager never makes such a device the
+/// default, even if told to. Many devices (USB, virtual) don't report any.
+fn usable_ports(mut ports: impl ExactSizeIterator<Item = PortAvailable>) -> bool {
+    ports.len() == 0 || ports.any(|p| p != PortAvailable::No)
 }
 
 /// Move recorders that still exist (same index *and* app) and aren't on
@@ -717,7 +726,16 @@ fn unload_module(index: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::sort_leftovers;
+    use super::{PortAvailable, sort_leftovers, usable_ports};
+
+    #[test]
+    fn an_input_with_nothing_plugged_in_is_no_fallback() {
+        use PortAvailable::{No, Unknown, Yes};
+        assert!(!usable_ports([No, No, No].into_iter()));
+        assert!(usable_ports([No, Yes].into_iter()));
+        assert!(usable_ports([Unknown].into_iter()));
+        assert!(usable_ports([].into_iter()));
+    }
 
     #[test]
     fn only_a_usable_module_with_our_fifo_is_kept() {
