@@ -110,3 +110,24 @@ qt_add_translations(librepods
 # Install translation files
 install(FILES ${QM_FILES}
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/librepods/translations")
+
+enable_testing()
+find_package(Qt6 REQUIRED COMPONENTS Test)
+
+qt_add_executable(tst_conversational_awareness
+    tests/tst_conversational_awareness.cpp
+    media/mediacontroller.cpp
+    media/mediacontroller.h
+    media/pulseaudiocontroller.cpp
+    media/pulseaudiocontroller.h
+    media/playerstatuswatcher.cpp
+    media/playerstatuswatcher.h
+    logger.h
+)
+
+target_include_directories(tst_conversational_awareness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PULSEAUDIO_INCLUDE_DIRS})
+target_link_libraries(tst_conversational_awareness
+    PRIVATE Qt6::Test Qt6::Core Qt6::DBus ${PULSEAUDIO_LIBRARIES}
+)
+
+add_test(NAME conversational_awareness COMMAND tst_conversational_awareness)

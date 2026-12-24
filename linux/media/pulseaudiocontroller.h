@@ -13,10 +13,10 @@ public:
     explicit PulseAudioController(QObject *parent = nullptr);
     ~PulseAudioController();
 
-    bool initialize();
-    QString getDefaultSink();
-    int getSinkVolume(const QString &sinkName);
-    bool setSinkVolume(const QString &sinkName, int volumePercent);
+    virtual bool initialize();
+    virtual QString getDefaultSink();
+    virtual int getSinkVolume(const QString &sinkName);
+    virtual bool setSinkVolume(const QString &sinkName, int volumePercent);
     bool setCardProfile(const QString &cardName, const QString &profileName);
     QString getCardNameForDevice(const QString &macAddress);
     bool isProfileAvailable(const QString &cardName, const QString &profileName);
