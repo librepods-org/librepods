@@ -234,6 +234,7 @@ A huge thank you to everyone supporting the project!
 
 # Alternates for other platforms:
 - CAPod - A companion app for AirPods on Android. ([play store](https://play.google.com/store/apps/details?id=eu.darken.capod) | [source code](https://github.com/d4rken-org/capod)). Use this if you're using Android version 16 QPR3 or below and are not rooted.
+- PlasmaPods - A KDE Plasma widget for checking AirPods battery levels and switching listening modes. ([KDE Store](https://store.kde.org/p/2384657/) | [source code](https://github.com/Lucenx9/PlasmaPods))
 - MagicPods for Steam Deck ([website](https://magicpods.app/steamdeck/))
 - MagicPods - if you're looking for "LibrePods for Windows"  ([ms store](https://apps.microsoft.com/store/detail/9P6SKKFKSHKM) [installer](https://magicpods.app/installer/MagicPods.appinstaller) | [website](https://magicpods.app/))
 
