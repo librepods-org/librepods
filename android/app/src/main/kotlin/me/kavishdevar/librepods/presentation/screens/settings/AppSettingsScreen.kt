@@ -47,6 +47,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
+import me.kavishdevar.librepods.presentation.screens.apple.HeartHistoryCard
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,6 +111,19 @@ fun AppSettingsScreen(
     val descriptionState = remember { TextFieldState() }
     val subjectFocusRequester = remember { FocusRequester() }
     val descriptionFocusRequester = remember { FocusRequester() }
+    val showHistory = rememberSaveable { mutableStateOf(false) }
+    if (showHistory.value) {
+        val close = { showHistory.value = false }
+        BackHandler(onBack = close)
+        StyledScaffold(title = stringResource(R.string.heart_rate), navigateBack = close) { top, bottom ->
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                Spacer(Modifier.height(top))
+                HeartHistoryCard()
+                Spacer(Modifier.height(bottom))
+            }
+        }
+        return
+    }
 
     StyledScaffold(
         title = stringResource(R.string.settings),
@@ -135,6 +151,8 @@ fun AppSettingsScreen(
                 )
             }
             if (!BuildConfig.PLAY_BUILD) Spacer(modifier = Modifier.height(16.dp))
+            StyledListItem(contentText = "Heart rate history", onClick = { showHistory.value = true })
+            Spacer(Modifier.height(16.dp))
 
             if (!state.isPremium && state.state.hasConnectedToAACP) {
                 StyledButton(

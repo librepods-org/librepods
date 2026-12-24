@@ -7,6 +7,9 @@ import kotlin.time.Instant
 
 @Dao
 interface HeartRateDao {
+    @Query("SELECT MAX(timestamp) FROM HeartRateSampleEntity WHERE timestamp < :before")
+    suspend fun latestBefore(before: Instant): Long?
+
     @Insert
     suspend fun insert(sample: HeartRateSampleEntity)
 

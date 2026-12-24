@@ -43,6 +43,15 @@ For a first install or recovery, start with the signed phone release (1008 or ne
 > [!IMPORTANT]
 > Nearby Bluetooth clients can subscribe to your live heart rate while sharing is active. The watch relays AirPods samples only. It never substitutes wrist readings or generates simulated BPM.
 
+## Compare AirPods with Fitbit
+
+1. On the phone, open **Heart Rate → Heart rate history**, or **Settings → Heart rate history** with the earbuds disconnected. AirPods history works without Health Connect. The graph shows saved phone readings, including readings outside a relay session. The database does not distinguish different pairs of AirPods.
+2. In Health Connect, allow Fitbit (Google Health) to write heart rate. Sync your watch. In LibrePods, tap **Allow Fitbit comparison** and grant heart-rate read access. The separate write permission is optional.
+3. The phone automatically overlays available Fitbit readings when you open the screen and checks again every minute while it is visible. Tap **Refresh** after syncing or **Earlier** to review previous recordings. Five minutes without an AirPods reading starts a new group. Each view covers up to four hours.
+4. Drag the time slider or tap **Largest gap** to inspect the biggest BPM difference. Each source contributes its last sample per rounded second. Missing seconds stay blank. The comparison uses only seconds with both values. The phone timestamps AirPods reports on receipt, so sensor delays and different sampling rates can affect agreement.
+
+The comparison reads only records from the Fitbit app through Health Connect. It cannot confirm which device wrote a reading inside Fitbit. Older readings may be unavailable. Fitbit samples stay in memory for this screen and never enter the relay. Use **Turn off comparison** to stop reading or revoke access in Health Connect.
+
 ## Inspect AirPods reports on the phone
 
 Open **Heart Rate → Show sensor details**. The counters cover the current AirPods connection, including time before the relay started. Compare them at the start and end of a test, before disconnecting the earbuds. They reset on disconnect.

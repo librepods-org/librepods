@@ -59,7 +59,7 @@ fun PrivacyPolicyPage(
             )
 
             Text(
-                text = "All information remains on your device unless you explicitly choose to contact me, create a GitHub issue from the app, or make a purchase or sponsorship through a third-party platform.",
+                text = "You can choose to share information through the heart rate relay, Health Connect, support requests, GitHub issues, purchases or sponsorships. See the details below.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -153,6 +153,15 @@ fun PrivacyPolicyPage(
                 text = "This information helps diagnose bugs and provide support. No information is sent automatically. The information is only submitted if you choose to create the GitHub issue.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Text(
+                text = "Heart rate",
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                text = "AirPods readings and times are saved on this phone. With separate permissions, LibrePods can write AirPods readings to Health Connect and read Fitbit heart rate for on-screen comparison. Fitbit samples stay in memory and are never sent to the watch or Strava by LibrePods. You can revoke either permission in Health Connect. Starting the relay shares AirPods readings with nearby Bluetooth subscribers.",
+                style = MaterialTheme.typography.bodyMedium
             )
 
             Text(

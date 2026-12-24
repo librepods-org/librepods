@@ -283,6 +283,8 @@ fun HeartRateScreen(
 
             relay()
 
+            HeartHistoryCard()
+
             val reports = state.heartReports
             val showReports = remember { androidx.compose.runtime.mutableStateOf(false) }
             androidx.compose.material3.TextButton(onClick = { showReports.value = !showReports.value }) {
@@ -382,17 +384,6 @@ fun HeartRateScreen(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
-
-            // TODO: graph or something
-//            Column(
-//                modifier = Modifier
-//                    .fillMaxWidth()
-//                    .heightIn(min = 350.dp)
-//                    .background(
-//                        MaterialTheme.colorScheme.surfaceContainerHigh,
-//                        RoundedCornerShape(28.dp)
-//                    )
-//            ) { }
 
             Spacer(modifier = Modifier.height(bottomPadding))
         }

@@ -8,6 +8,8 @@ import kotlin.time.Instant
 class HeartRateRepository(
     private val dao: HeartRateDao,
 ) {
+    suspend fun latestBefore(before: Instant) = dao.latestBefore(before)
+
     suspend fun insert(sample: HeartRateSample) {
         dao.insert(sample.toEntity())
     }
