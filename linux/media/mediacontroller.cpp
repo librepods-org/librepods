@@ -13,10 +13,14 @@
 
 MediaController::MediaController(QObject *parent) : QObject(parent) {
   m_pulseAudio = new PulseAudioController(this);
-  if (!m_pulseAudio->initialize())
-  {
+  if (!m_pulseAudio->initialize()) {
     LOG_ERROR("Failed to initialize PulseAudio controller");
   }
+}
+
+MediaController::MediaController(PulseAudioController *pulseAudio, QObject *parent)
+    : QObject(parent), m_pulseAudio(pulseAudio) {
+  Q_ASSERT(m_pulseAudio != nullptr);
 }
 
 void MediaController::handleEarDetection(EarDetection *earDetection)
@@ -106,10 +110,20 @@ void MediaController::handleConversationalAwareness(const QByteArray &data) {
         return;
     }
 
-    uint8_t flag = (uint8_t)data[9];
+    uint8_t flag = static_cast<uint8_t>(data[9]);
+
+    auto restoreVolume = [&]() {
+        if (initialVolume != -1 && isActiveOutputDeviceAirPods()) {
+            QString sink = m_pulseAudio->getDefaultSink();
+            m_pulseAudio->setSinkVolume(sink, initialVolume);
+            LOG_INFO("Volume restored to " << initialVolume << "%");
+            initialVolume = -1;
+        }
+    };
 
     switch (flag) {
     case 0x01:
+    case 0x02:
         LOG_INFO("Conversational awareness event: voice detected");
 
         if (initialVolume == -1 && isActiveOutputDeviceAirPods()) {
@@ -120,30 +134,30 @@ void MediaController::handleConversationalAwareness(const QByteArray &data) {
 
         if (initialVolume != -1) {
             QString sink = m_pulseAudio->getDefaultSink();
-            int target = initialVolume * 0.20;
+            int target = static_cast<int>(initialVolume * 0.20);
             m_pulseAudio->setSinkVolume(sink, target);
             LOG_INFO("Volume lowered to " << target << "%");
         }
         break;
 
+    case 0x03:
+        LOG_INFO("Conversational awareness event: voice ended");
+        restoreVolume();
+        break;
+
     case 0x08:
         LOG_INFO("Conversational awareness disabled");
-        initialVolume = -1;
+        restoreVolume();
         break;
 
     case 0x09:
         LOG_INFO("Conversational awareness enabled");
+        restoreVolume();
         break;
 
     default:
-        LOG_INFO("Conversational awareness event: voice ended");
-
-        if (initialVolume != -1 && isActiveOutputDeviceAirPods()) {
-            QString sink = m_pulseAudio->getDefaultSink();
-            m_pulseAudio->setSinkVolume(sink, initialVolume);
-            LOG_INFO("Volume restored to " << initialVolume << "%");
-            initialVolume = -1;
-        }
+        LOG_DEBUG("Unknown conversational awareness level: 0x"
+                  << QString::number(flag, 16).rightJustified(2, '0'));
         break;
     }
 }

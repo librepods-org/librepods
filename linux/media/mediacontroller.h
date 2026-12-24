@@ -29,6 +29,8 @@ public:
   Q_ENUM(EarDetectionBehavior)
 
   explicit MediaController(QObject *parent = nullptr);
+  /// Injects PulseAudio for unit tests (caller retains ownership).
+  explicit MediaController(PulseAudioController *pulseAudio, QObject *parent = nullptr);
   ~MediaController();
 
   void handleEarDetection(EarDetection*);
