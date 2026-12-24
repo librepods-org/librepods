@@ -87,7 +87,11 @@ internal fun HeartChart(air: Map<Long, Int>, wrist: Map<Long, Int>) {
         }
     }
     if (first != last) {
-        val sliderState = rememberSliderState(value = (cursor - first).toFloat(), trackRange = 0f..span.toFloat())
+        val sliderState = remember(first, span) {
+            SliderState(value = (cursor - first).toFloat(), trackRange = 0f..span.toFloat())
+        }
+        // Button jumps and incoming readings also change the selected time.
+        SideEffect { sliderState.value = (cursor - first).toFloat() }
         Slider(state = sliderState,
             onValueChange = { selected = first + it.roundToLong() },
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Inspect heart rate by second" })
