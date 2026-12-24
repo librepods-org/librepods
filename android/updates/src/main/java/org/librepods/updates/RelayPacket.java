@@ -36,6 +36,12 @@ public final class RelayPacket {
     }
     // Watch clock minus phone clock. The smallest value seen has the least delivery delay in it.
     public long offset(long previous,long now) { return Math.min(previous, now-time); }
+    // Shift the tracked offset when the watch wall clock steps relative to monotonic elapsed time.
+    public static long adjustOffsetForClockJump(long previousOffset,long wallDelta,long elapsedDelta) {
+        if (previousOffset == Long.MAX_VALUE) return previousOffset;
+        long clockJump = wallDelta - elapsedDelta;
+        return Math.abs(clockJump) > 2000 ? previousOffset + clockJump : previousOffset;
+    }
     public boolean validSample(long id,long previous,long now) {
         return op == SAMPLE && session == id && time > previous && fresh(now);
     }

@@ -1045,6 +1045,7 @@ class AACPManager(private val device: AppleDevice) {
         }
         Log.i(TAG, "disconnected")
         socket = null
+        device.clearActiveHrService()
         device.updateState {
             it.copy(
                 battery = it.battery.map { battery ->
@@ -1181,15 +1182,23 @@ class AACPManager(private val device: AppleDevice) {
                 SensorServiceType.HEARTRATEv2 -> {
                     val payload = data.command.payload.toByteArray()
                     val timestamp = Clock.System.now()
+                    var acceptedSample: HeartRateSample? = null
                     device.updateState { state ->
                         val (reports, bpm) = state.heartReports.read(payload, state.currentHeartRate?.bpm)
-                        if (bpm == null) state.copy(heartReports = reports)
-                        else state.copy(
-                            heartReports = reports,
-                            hrmState = BuddyState.ACTIVE,
-                            currentHeartRate = HeartRateSample(bpm = bpm, timestamp = timestamp)
-                        )
+                        if (bpm == null) {
+                            acceptedSample = null
+                            state.copy(heartReports = reports)
+                        } else {
+                            val sample = HeartRateSample(bpm = bpm, timestamp = timestamp)
+                            acceptedSample = sample
+                            state.copy(
+                                heartReports = reports,
+                                hrmState = BuddyState.ACTIVE,
+                                currentHeartRate = sample
+                            )
+                        }
                     }
+                    acceptedSample?.let { device.emitHeartRateSample(it) }
                 }
 
                 else -> {

@@ -1,6 +1,10 @@
 package me.kavishdevar.librepods.presentation.screens.apple
 
+import android.content.ActivityNotFoundException
+import android.os.Build
+import android.os.ext.SdkExtensions
 import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -33,22 +37,30 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.devices.AppleSettings
@@ -161,7 +173,47 @@ fun HeartRateScreen(
         ) {
             Spacer(modifier = Modifier.height(topPadding))
 
-            val healthPermissions = rememberPermissionState(HealthPermission.getWritePermission(HeartRateRecord::class))
+            val context = LocalContext.current
+            val app = context.applicationContext
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            val writePermission = remember { HealthPermission.getWritePermission(HeartRateRecord::class) }
+            val canWriteHealthConnect = remember {
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) >= 7
+            }
+            var showHealthConnectPrompt by remember { mutableStateOf(false) }
+
+            val requestHealthWrite = rememberLauncherForActivityResult(
+                PermissionController.createRequestPermissionResultContract()
+            ) { granted ->
+                showHealthConnectPrompt = canWriteHealthConnect && writePermission !in granted
+            }
+
+            LaunchedEffect(lifecycle, canWriteHealthConnect) {
+                if (!canWriteHealthConnect) {
+                    showHealthConnectPrompt = false
+                    return@LaunchedEffect
+                }
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    showHealthConnectPrompt = try {
+                        val client = withContext(Dispatchers.IO) {
+                            if (HealthConnectClient.getSdkStatus(app) == HealthConnectClient.SDK_AVAILABLE) {
+                                HealthConnectClient.getOrCreate(app)
+                            } else {
+                                null
+                            }
+                        }
+                        if (client == null) {
+                            false
+                        } else {
+                            writePermission !in client.permissionController.getGrantedPermissions()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            }
 
             val defaultSpatialSpecFloat = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
@@ -304,10 +356,16 @@ fun HeartRateScreen(
                 )
             }
 
-            AnimatedVisibility(visible = !healthPermissions.status.isGranted) {
+            AnimatedVisibility(visible = showHealthConnectPrompt) {
                 StyledListItem(
                     contentText = stringResource(R.string.permission_healthconnect),
-                    onClick = { healthPermissions.launchPermissionRequest() },
+                    onClick = {
+                        try {
+                            requestHealthWrite.launch(setOf(writePermission))
+                        } catch (_: ActivityNotFoundException) {
+                            showHealthConnectPrompt = false
+                        }
+                    },
                     supportingText = stringResource(R.string.permission_description_healthconnect),
                     leadingContent = {
                         Box(
@@ -358,21 +416,33 @@ fun HeartRateScreen(
             }
 
             val sliderValue = remember { mutableFloatStateOf(settings.hrmAlertThreshold.toFloat()) }
+            val currentThreshold by rememberUpdatedState(settings.hrmAlertThreshold)
+            var pendingThreshold by remember { mutableStateOf<Int?>(null) }
 
-            LaunchedEffect(sliderValue) {
-                snapshotFlow { sliderValue.floatValue }
-                    .debounce(250.milliseconds)
-                    .collect { value ->
-                        updateSettings {
-                            it.copy(hrmAlertThreshold = value.toInt())
-                        }
+            LaunchedEffect(settings.hrmAlertThreshold) {
+                if (pendingThreshold == null) {
+                    sliderValue.floatValue = settings.hrmAlertThreshold.toFloat()
+                }
+            }
+
+            LaunchedEffect(pendingThreshold) {
+                val threshold = pendingThreshold ?: return@LaunchedEffect
+                delay(250.milliseconds)
+                if (threshold != currentThreshold) {
+                    updateSettings {
+                        it.copy(hrmAlertThreshold = threshold)
                     }
+                }
+                pendingThreshold = null
             }
 
             StyledSlider(
                 label = stringResource(R.string.heart_rate_alert_threshold),
                 value = sliderValue.floatValue,
-                onValueChange = { sliderValue.floatValue = it },
+                onValueChange = {
+                    sliderValue.floatValue = it
+                    pendingThreshold = it.roundToInt()
+                },
                 valueRange = 120f..200f,
                 description = "${sliderValue.floatValue.roundToInt()} bpm",
                 independent = true

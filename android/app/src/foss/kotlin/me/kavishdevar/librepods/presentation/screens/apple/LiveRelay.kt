@@ -63,6 +63,7 @@ internal object LiveRelay {
         job = scope.launch {
             val id = Random.nextLong(1,Long.MAX_VALUE)
             var peer: String? = null
+            var contactedWatch = false
             var ownsHr = false
             var end = context.getString(R.string.relay_stopped)
             var problem = context.getString(R.string.relay_watch_unavailable)
@@ -114,14 +115,14 @@ internal object LiveRelay {
                     }
                     if (ready && !fresh && now < nextPing) { delay(220); continue }
                     try {
+                        val sendingSample = ready && fresh
                         val reply = when {
                             !ready -> send(START)
-                            fresh -> {
-                                previous = stamp
-                                send(SAMPLE,stamp,checkNotNull(sample).bpm)
-                            }
+                            fresh -> send(SAMPLE,stamp,checkNotNull(sample).bpm)
                             else -> send(PING)
                         }
+                        if (sendingSample && reply != "ARM" && reply != "RETRY") previous = stamp
+                        contactedWatch = true
                         lastReply = elapsedRealtime()
                         problem = context.getString(R.string.relay_watch_unavailable)
                         nextPing = lastReply + 3000
@@ -141,6 +142,7 @@ internal object LiveRelay {
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (e: Exception) {
+                        peer = null
                         if (e is NoNearbyWatch) problem = context.getString(R.string.relay_one_watch)
                         status.value = context.getString(
                             if (e is NoNearbyWatch) R.string.relay_one_watch else R.string.relay_reconnecting)
@@ -154,7 +156,7 @@ internal object LiveRelay {
                 status.value = context.getString(R.string.relay_stopping)
                 // Leave monitoring on if the heart rate alert still needs it.
                 if (ownsHr && !device.settings.value.hrmAlertEnabled) runCatching { device.stopHr() }
-                if (peer != null && runCatching { send(STOP) }.isFailure)
+                if (contactedWatch && runCatching { send(STOP) }.isFailure)
                     end += " • " + context.getString(R.string.relay_stop_unconfirmed)
                 status.value = end
                 running.value = false

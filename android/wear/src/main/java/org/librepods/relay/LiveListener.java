@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 // All session state is confined to the main looper, including the BLE callbacks.
 public final class LiveListener extends WatchDelivery {
     private static final Handler main = new Handler(Looper.getMainLooper());
-    static long session, lastContact, lastReading, previous, stopped, offset;
+    static long session, lastContact, lastReading, previous, stopped, offset, lastWall, lastElapsed;
     static String owner;
     // Why the last session ended. The phone asks after the service is already gone.
     static String stopReason = "Watch stopped";
@@ -64,13 +64,15 @@ public final class LiveListener extends WatchDelivery {
     }
     static String receive(Context c,String node,RelayPacket packet) {
         long now = SystemClock.elapsedRealtime();
+        long wallNow = System.currentTimeMillis();
         if (packet.session == stopped) return "END " + stopReason;
         if (packet.op == STOP) {
             if (packet.session == session && node.equals(owner)) stop(c);
             return "END Stopped";
         }
-        if (packet.clockRejected(session,System.currentTimeMillis())) return "END Check phone and watch clocks";
-        if (packet.op == START && session != packet.session) {
+        if (packet.clockRejected(session,wallNow)) return "END Check phone and watch clocks";
+        boolean newSession = packet.op == START && session != packet.session;
+        if (newSession) {
             if (pending() || service != null) return "END Watch busy. Stop the previous relay.";
             session = packet.session;
             stopReason = "Watch stopped";
@@ -79,15 +81,22 @@ public final class LiveListener extends WatchDelivery {
             previous = 0;
             offset = Long.MAX_VALUE;
             lastReading = now;
+            lastWall = wallNow;
+            lastElapsed = now;
         }
         if (packet.session != session || !node.equals(owner)) return "RETRY";
         lastContact = now;
-        offset = packet.offset(offset,System.currentTimeMillis());
+        if (!newSession) {
+            offset = adjustOffsetForClockJump(offset, wallNow - lastWall, now - lastElapsed);
+        }
+        lastWall = wallNow;
+        lastElapsed = now;
+        offset = packet.offset(offset,wallNow);
         if (service == null) {
             if (packet.op != START) return "RETRY";
             return launch(c) ? "Starting watch…" : "ARM";
         }
-        if (packet.validSample(session,previous,System.currentTimeMillis()-offset)) {
+        if (packet.validSample(session,previous,wallNow-offset)) {
             previous = packet.time;
             lastReading = now;
             service.forward(packet);

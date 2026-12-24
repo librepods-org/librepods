@@ -26,8 +26,10 @@ import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
 import me.kavishdevar.librepods.core.bluetooth.att.ATTManager
 import me.kavishdevar.librepods.core.data.StemAction
 import me.kavishdevar.librepods.core.data.apple.BuddyState
+import me.kavishdevar.librepods.core.data.apple.DeviceColor
 import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 import me.kavishdevar.librepods.core.data.audio.MicrophoneState
+import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
 import me.kavishdevar.librepods.core.data.recording.RecordingState
 import me.kavishdevar.librepods.core.utils.GestureDetector
@@ -67,13 +69,54 @@ class AppleDevice(
     )
     val microphoneFrames = _microphoneFrames.asSharedFlow()
 
+    private val _heartRateSamples = MutableSharedFlow<HeartRateSample>(
+        extraBufferCapacity = 64
+    )
+    val heartRateSamples = _heartRateSamples.asSharedFlow()
+
+    @Volatile
+    private var activeHrService: SensorServiceType? = null
+
     private val _connectionNumber = MutableStateFlow(0)
     override val connectionNumber = _connectionNumber.asStateFlow()
 
     fun loadInitialState(state: AppleState, settings: AppleSettings, metadata: AppleMetadata) {
-        _state.value = state
+        _state.update { current ->
+            current.copy(
+                capabilities = current.capabilities.ifEmpty { state.capabilities },
+                magicKeys = current.magicKeys.ifEmpty { state.magicKeys },
+                controlStates = current.controlStates.ifEmpty { state.controlStates },
+            )
+        }
         _settings.value = settings
-        _metadata.value = metadata
+        _metadata.update { current ->
+            val hasLiveMetadata = current.version3.isNotEmpty() ||
+                current.model != AirPodsModel.UNKNOWN ||
+                current.modelNumber.isNotEmpty() ||
+                current.serialNumber.isNotEmpty()
+            if (hasLiveMetadata) {
+                current.copy(
+                    name = current.name.ifEmpty { metadata.name },
+                    model = if (current.model != AirPodsModel.UNKNOWN) current.model else metadata.model,
+                    modelName = current.modelName.ifEmpty { metadata.modelName },
+                    modelNumber = current.modelNumber.ifEmpty { metadata.modelNumber },
+                    manufacturer = current.manufacturer.ifEmpty { metadata.manufacturer },
+                    serialNumber = current.serialNumber.ifEmpty { metadata.serialNumber },
+                    leftSerialNumber = current.leftSerialNumber.ifEmpty { metadata.leftSerialNumber },
+                    rightSerialNumber = current.rightSerialNumber.ifEmpty { metadata.rightSerialNumber },
+                    version1 = current.version1.ifEmpty { metadata.version1 },
+                    version2 = current.version2.ifEmpty { metadata.version2 },
+                    version3 = current.version3.ifEmpty { metadata.version3 },
+                    hardwareRevision = current.hardwareRevision.ifEmpty { metadata.hardwareRevision },
+                    updaterIdentifier = current.updaterIdentifier.ifEmpty { metadata.updaterIdentifier },
+                    color = if (current.color != DeviceColor.Unknown) current.color else metadata.color,
+                )
+            } else {
+                metadata.copy(
+                    name = metadata.name.ifEmpty { current.name }
+                )
+            }
+        }
     }
 
     // exists because audio processing is done by Service and other parts use Device as source of truth for microphone state and I didn't want to make whole updateState public
@@ -116,6 +159,14 @@ class AppleDevice(
 
     internal fun emitMicrophoneFrame(frame: MicrophoneFrame) {
         if (!_microphoneFrames.tryEmit(frame)) Log.w("AppleDevice", "mic frame buffer full, dropped ts=${frame.timestamp}")
+    }
+
+    internal fun emitHeartRateSample(sample: HeartRateSample) {
+        if (!_heartRateSamples.tryEmit(sample)) Log.w(TAG, "heart rate sample buffer full, dropped ts=${sample.timestamp}")
+    }
+
+    internal fun clearActiveHrService() {
+        activeHrService = null
     }
 
     val aacp = AACPManager(this)
@@ -375,11 +426,13 @@ class AppleDevice(
 
     // AACPManager sets hrmActive true when a valid reading is received
     fun startHr(): Boolean {
+        val service = heartRateServiceFor(metadata.value.version3)
         val success = aacp.setSensorServiceReportInterval(
-            sensorServiceType = if ((metadata.value.version3.firstOrNull()?.digitToIntOrNull() ?: 8) >= 9) SensorServiceType.HEARTRATE_COMMAND else SensorServiceType.HEARTRATE,
+            sensorServiceType = service,
             interval = 1.seconds
         )
         if (success) {
+            activeHrService = service
             _state.update {
                 it.copy(
                     hrmState = BuddyState.WAITING
@@ -389,15 +442,19 @@ class AppleDevice(
         return success
     }
     fun stopHr(): Boolean {
+        val service = activeHrService ?: heartRateServiceFor(metadata.value.version3)
         val success = aacp.setSensorServiceReportInterval(
-            sensorServiceType = if ((metadata.value.version3.firstOrNull()?.digitToIntOrNull() ?: 8) >= 9) SensorServiceType.HEARTRATE_COMMAND else SensorServiceType.HEARTRATE,
+            sensorServiceType = service,
             interval = Duration.ZERO
         )
-        if (state.value.hrmState != BuddyState.INACTIVE && success) _state.update {
-            it.copy(
-                hrmState = BuddyState.INACTIVE,
-                currentHeartRate = null
-            )
+        if (success) {
+            activeHrService = null
+            if (state.value.hrmState != BuddyState.INACTIVE) _state.update {
+                it.copy(
+                    hrmState = BuddyState.INACTIVE,
+                    currentHeartRate = null
+                )
+            }
         }
         return success
     }
@@ -418,6 +475,11 @@ class AppleDevice(
 ////        _cameraAction.value = action
 ////    }
 
+}
+
+internal fun heartRateServiceFor(version3: String): SensorServiceType {
+    val majorVersion = version3.takeWhile { it.isDigit() }.toIntOrNull() ?: 8
+    return if (majorVersion >= 9) SensorServiceType.HEARTRATE_COMMAND else SensorServiceType.HEARTRATE
 }
 
 private fun countEnabledModes(byteValue: Int): Int {

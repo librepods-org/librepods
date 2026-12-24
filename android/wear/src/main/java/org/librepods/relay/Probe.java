@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.*;
+import android.util.Log;
 import org.librepods.updates.RelayPacket;
 import java.util.*;
 import static android.bluetooth.BluetoothGatt.*;
@@ -40,26 +41,40 @@ public class Probe extends Service {
     long start;
     boolean running;
     int sent;
+    int failed;
     boolean subscribed;
+
+    void startForegroundNotification() {
+        getSystemService(NotificationManager.class).createNotificationChannel(
+            new NotificationChannel("live", "AirPods heart rate", NotificationManager.IMPORTANCE_LOW));
+        startForeground(1, new Notification.Builder(this, "live")
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("AirPods Pro 3 • Live relay")
+            .setContentText("Tap to view or stop")
+            .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Main.class),
+                PendingIntent.FLAG_IMMUTABLE)).setOngoing(true).build());
+    }
+
+    boolean isCccd(BluetoothGattDescriptor desc) {
+        return desc != null && cccd.getUuid().equals(desc.getUuid())
+            && desc.getCharacteristic() != null && hr.getUuid().equals(desc.getCharacteristic().getUuid());
+    }
 
     public IBinder onBind(Intent intent) { return null; }
 
     public int onStartCommand(Intent intent, int flags, int id) {
         if (active) return START_NOT_STICKY;
-        if (!LiveListener.pending()) { stopSelf(); return START_NOT_STICKY; }
+        if (!LiveListener.pending()) {
+            startForegroundNotification();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         LiveListener.service = this;
         LiveListener.starting = false;
         active = running = true;
         status = "Starting…";
         try {
-            getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel("live", "AirPods heart rate", NotificationManager.IMPORTANCE_LOW));
-            startForeground(1, new Notification.Builder(this, "live")
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("AirPods Pro 3 • Live relay")
-                .setContentText("Tap to view or stop")
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Main.class),
-                    PendingIntent.FLAG_IMMUTABLE)).setOngoing(true).build());
+            startForegroundNotification();
             BluetoothManager manager = getSystemService(BluetoothManager.class);
             adapter = manager.getAdapter();
             advertiser = adapter.getBluetoothLeAdvertiser();
@@ -124,6 +139,10 @@ public class Probe extends Service {
         public void onDescriptorReadRequest(BluetoothDevice device, int request,
                 int offset, BluetoothGattDescriptor desc) {
             post(() -> {
+                if (!isCccd(desc)) {
+                    server.sendResponse(device, request, GATT_REQUEST_NOT_SUPPORTED, offset, null);
+                    return;
+                }
                 byte[] value = clients.contains(device) ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     : BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE;
                 boolean valid = offset >= 0 && offset <= value.length;
@@ -135,7 +154,7 @@ public class Probe extends Service {
                 BluetoothGattDescriptor desc, boolean prepared, boolean respond, int offset, byte[] value) {
             post(() -> {
                 int result = GATT_SUCCESS;
-                if (prepared) result = GATT_REQUEST_NOT_SUPPORTED;
+                if (!isCccd(desc) || prepared) result = GATT_REQUEST_NOT_SUPPORTED;
                 else if (offset != 0) result = GATT_INVALID_OFFSET;
                 else if (Arrays.equals(value, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
                     subscribed = true;
@@ -148,7 +167,13 @@ public class Probe extends Service {
             });
         }
         public void onNotificationSent(BluetoothDevice device, int result) {
-            if (result == GATT_SUCCESS) post(() -> sent++);
+            post(() -> {
+                if (result == GATT_SUCCESS) sent++;
+                else {
+                    failed++;
+                    Log.w("Probe", "onNotificationSent failed: status=" + result);
+                }
+            });
         }
     };
 
@@ -168,8 +193,19 @@ public class Probe extends Service {
     void forward(RelayPacket packet) {
         if (!running) return;
         bpm = packet.bpm;
-        for (BluetoothDevice device : clients)
-            server.notifyCharacteristicChanged(device,hr,false,packet.measurement());
+        byte[] value = packet.measurement();
+        for (BluetoothDevice device : clients) {
+            try {
+                int result = server.notifyCharacteristicChanged(device, hr, false, value);
+                if (result != BluetoothStatusCodes.SUCCESS) {
+                    failed++;
+                    Log.w("Probe", "notifyCharacteristicChanged failed: status=" + result);
+                }
+            } catch (RuntimeException ex) {
+                failed++;
+                Log.w("Probe", "notifyCharacteristicChanged failed: " + ex.getClass().getSimpleName());
+            }
+        }
         status = describe();
     }
 
@@ -181,8 +217,9 @@ public class Probe extends Service {
             ? "AirPods signal lost for " + quiet / 1000 + "s • retrying" : bpm + " BPM";
         String label = LiveListener.rename && !BluetoothName.LABEL.equals(adapter.getName())
             ? "\nUsing watch name" : "";
-        return reading + "\n" + (clients.isEmpty() ? (subscribed ? "Waiting to reconnect" : "Waiting for app")
-            : "Subscribed • sent " + sent) + label;
+        String sub = clients.isEmpty() ? (subscribed ? "Waiting to reconnect" : "Waiting for app")
+            : "Subscribed • sent " + sent + (failed > 0 ? " • failed " + failed : "");
+        return reading + "\n" + sub + label;
     }
 
     long renewAt;

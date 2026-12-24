@@ -6,7 +6,7 @@ class HeartRateAlertGate(private val holdMs: Long = 10_000, private val maxGapMs
     private var last = 0L
 
     fun shouldAlert(timeMs: Long, bpm: Int, threshold: Int): Boolean {
-        if (timeMs - last > maxGapMs) since = null
+        if (timeMs - last !in 0..maxGapMs) since = null
         last = timeMs
         if (bpm <= threshold) {
             since = null

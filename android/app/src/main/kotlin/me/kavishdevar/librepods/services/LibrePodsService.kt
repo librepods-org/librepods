@@ -356,60 +356,69 @@ class LibrePodsService: Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     private fun onDeviceConnected(bluetoothDevice: BluetoothDevice) {
-        if (devices.value[MacAddress(bluetoothDevice.address)]?.connectionState?.value == ConnectionState.CONNECTED) {
-            Log.d(TAG, "Device already connected: ${bluetoothDevice.address}")
+        val existingDevice = devices.value[MacAddress(bluetoothDevice.address)]
+        if (existingDevice?.connectionState?.value == ConnectionState.CONNECTED) {
+            Log.d(TAG, "Device already connected: ${bluetoothDevice.address.redactMac()}")
             return
         }
 
-        val device = devices.value[MacAddress(bluetoothDevice.address)] ?: createDevice(bluetoothDevice)
+        val device = existingDevice ?: createDevice(bluetoothDevice)
 
         if (device == null) {
-            Log.d(TAG, "Unsupported device connected: ${bluetoothDevice.address}")
+            Log.d(TAG, "Unsupported device connected: ${bluetoothDevice.address.redactMac()}")
             return
         }
 
-        when (device) {
-            is AppleDevice -> CoroutineScope(Dispatchers.IO).launch {
-                Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
+        if (device is AppleDevice) {
+            serviceCoroutineScope.launch {
+                if (existingDevice != null &&
+                    device.state.value.capabilities.isEmpty() &&
+                    device.state.value.magicKeys.isEmpty() &&
+                    device.state.value.controlStates.isEmpty() &&
+                    device.state.value.aacpPackets.isEmpty()
+                ) {
+                    Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
 
-                appleRepository.load(device.macAddress)?.let { entity ->
-                    val cache = entity.cache
-                    Log.i(
-                        TAG,
-                        "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
-                    )
-                    val settings = entity.settings
-                    Log.i(
-                        TAG,
-                        "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
-                    )
-                    val metadata = entity.metadata
-                    Log.i(
-                        TAG,
-                        "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
-                    )
+                    appleRepository.load(device.macAddress)?.let { entity ->
+                        val cache = entity.cache
+                        Log.i(
+                            TAG,
+                            "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
+                        )
+                        val settings = entity.settings
+                        Log.i(
+                            TAG,
+                            "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
+                        )
+                        val metadata = entity.metadata
+                        Log.i(
+                            TAG,
+                            "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
+                        )
 
-                    device.loadInitialState(
-                        state = AppleState().copy(
-                            capabilities = cache.capabilities,
-                            magicKeys = cache.magicKeys,
-                            controlStates = cache.controlStates,
-                        ),
-                        settings = settings,
-                        metadata = metadata
-                    )
+                        device.loadInitialState(
+                            state = AppleState().copy(
+                                capabilities = cache.capabilities,
+                                magicKeys = cache.magicKeys,
+                                controlStates = cache.controlStates,
+                            ),
+                            settings = settings,
+                            metadata = metadata
+                        )
+                    }
+                }
 
-                    if (device.settings.value.hrmAlertEnabled) {
-                        val connected = withTimeoutOrNull(30.seconds) {
-                            device.connectionState.first { it == ConnectionState.CONNECTED }
-                        }
-                        if (connected != null) {
-                            // Init packets are sent twice, three seconds apart. Wait for both.
-                            delay(4.seconds)
-                            if (device.settings.value.hrmAlertEnabled &&
-                                device.state.value.hrmState == BuddyState.INACTIVE) {
-                                device.startHr()
-                            }
+                val shouldCheckHrm = existingDevice == null || device.settings.value.hrmAlertEnabled
+                if (shouldCheckHrm) {
+                    val connected = withTimeoutOrNull(30.seconds) {
+                        device.connectionState.first { it == ConnectionState.CONNECTED }
+                    }
+                    if (connected != null) {
+                        // Init packets are sent twice, three seconds apart. Wait for both.
+                        delay(4.seconds)
+                        if (device.settings.value.hrmAlertEnabled &&
+                            device.state.value.hrmState == BuddyState.INACTIVE) {
+                            device.startHr()
                         }
                     }
                 }
@@ -526,57 +535,60 @@ class LibrePodsService: Service() {
         }
 
         when (device) {
-            is AppleDevice -> CoroutineScope(Dispatchers.IO).launch {
-                Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
+            is AppleDevice -> {
+                observeAppleHeartRateSamples(device)
+                serviceCoroutineScope.launch {
+                    Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
 
-                appleRepository.load(device.macAddress)?.let { entity ->
-                    val cache = entity.cache
+                    appleRepository.load(device.macAddress)?.let { entity ->
+                        val cache = entity.cache
 
-                    // load irk at the earliest so we can start parsing
-                    val irk = entity.cache.magicKeys[MagicKeyType.IRK]
-                    if (irk != null) {
-                        irkMap[device.macAddress] = irk
-                        bleManager.updateIrkMap(irkMap)
-                        Log.d(TAG, "Loaded IRK for device ${device.macAddress.toRedactedString()}")
+                        // load irk at the earliest so we can start parsing
+                        val irk = entity.cache.magicKeys[MagicKeyType.IRK]
+                        if (irk != null) {
+                            irkMap[device.macAddress] = irk
+                            bleManager.updateIrkMap(irkMap)
+                            Log.d(TAG, "Loaded IRK for device ${device.macAddress.toRedactedString()}")
+                        }
+
+                        val encKey = entity.cache.magicKeys[MagicKeyType.ENC_KEY]
+                        if (encKey != null) {
+                            encKeyMap[device.macAddress] = encKey
+                            bleManager.updateEncKeyMap(encKeyMap)
+                            Log.d(TAG, "Loaded ENC_KEY for device ${device.macAddress.toRedactedString()}")
+                        }
+
+                        Log.i(
+                            TAG,
+                            "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
+                        )
+                        val settings = entity.settings
+                        Log.i(
+                            TAG,
+                            "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
+                        )
+                        val metadata = entity.metadata
+                        Log.i(
+                            TAG,
+                            "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
+                        )
+
+                        device.loadInitialState(
+                            state = AppleState().copy(
+                                capabilities = cache.capabilities,
+                                magicKeys = cache.magicKeys,
+                                controlStates = cache.controlStates,
+                            ),
+                            settings = settings,
+                            metadata = metadata
+                        )
                     }
 
-                    val encKey = entity.cache.magicKeys[MagicKeyType.ENC_KEY]
-                    if (encKey != null) {
-                        encKeyMap[device.macAddress] = encKey
-                        bleManager.updateEncKeyMap(encKeyMap)
-                        Log.d(TAG, "Loaded ENC_KEY for device ${device.macAddress.toRedactedString()}")
-                    }
-
-                    Log.i(
-                        TAG,
-                        "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
-                    )
-                    val settings = entity.settings
-                    Log.i(
-                        TAG,
-                        "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
-                    )
-                    val metadata = entity.metadata
-                    Log.i(
-                        TAG,
-                        "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
-                    )
-
-                    device.loadInitialState(
-                        state = AppleState().copy(
-                            capabilities = cache.capabilities,
-                            magicKeys = cache.magicKeys,
-                            controlStates = cache.controlStates,
-                        ),
-                        settings = settings,
-                        metadata = metadata
-                    )
+                    observeAppleState(device)
+                    observeAppleSettings(device)
+                    observeAppleMetadata(device)
+                    observeAppleMicrophoneFrames(device)
                 }
-
-                observeAppleState(device)
-                observeAppleSettings(device)
-                observeAppleMetadata(device)
-                observeAppleMicrophoneFrames(device)
             }
         }
 
@@ -631,13 +643,31 @@ class LibrePodsService: Service() {
         }
     }
 
+    private fun observeAppleHeartRateSamples(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            val heartRate = HeartRateHandler(
+                this@LibrePodsService,
+                serviceCoroutineScope,
+                heartRateRepository,
+                healthConnectClient
+            )
+            coroutineContext.job.invokeOnCompletion { heartRate.flush() }
+
+            device.heartRateSamples.collect { sample ->
+                val deviceSettings = device.settings.value
+                heartRate.onSample(
+                    sample,
+                    device.state.value.heartRateInterval,
+                    deviceSettings.hrmAlertEnabled,
+                    deviceSettings.hrmAlertThreshold
+                )
+            }
+        }
+    }
+
     fun observeAppleState(device: AppleDevice) {
         serviceCoroutineScope.launch {
             var previousState = device.state.value
-
-            val heartRate = HeartRateHandler(this@LibrePodsService, serviceCoroutineScope,
-                heartRateRepository, healthConnectClient)
-            coroutineContext.job.invokeOnCompletion { heartRate.flush() }
 
             device.state.collect { state ->
                 val deviceSettings = device.settings.value
@@ -648,13 +678,6 @@ class LibrePodsService: Service() {
                     }
                     if (appDataRepository.state.value.firstSuccessfulConnectionTime == null) {
                         appDataRepository.updateState { it.copy(firstSuccessfulConnectionTime = System.currentTimeMillis()) }
-                    }
-                }
-
-                if (state.currentHeartRate?.timestamp != previousState.currentHeartRate?.timestamp) {
-                    state.currentHeartRate?.let {
-                        heartRate.onSample(it, state.heartRateInterval,
-                            deviceSettings.hrmAlertEnabled, deviceSettings.hrmAlertThreshold)
                     }
                 }
 

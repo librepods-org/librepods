@@ -87,14 +87,12 @@ internal fun HeartChart(air: Map<Long, Int>, wrist: Map<Long, Int>) {
         }
     }
     if (first != last) {
-        val sliderState = remember(first, span) {
-            SliderState(value = (cursor - first).toFloat(), trackRange = 0f..span.toFloat())
-        }
-        // Button jumps and incoming readings also change the selected time.
-        SideEffect { sliderState.value = (cursor - first).toFloat() }
-        Slider(state = sliderState,
+        Slider(
+            value = (cursor - first).toFloat(),
             onValueChange = { selected = first + it.roundToLong() },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Inspect heart rate by second" })
+            valueRange = 0f..span.toFloat(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Inspect heart rate by second" }
+        )
     }
     Text(clock(cursor) + "   ·   AirPods range ${air.values.min()}–${air.values.max()} bpm", style = label)
     if (selected != null) {
