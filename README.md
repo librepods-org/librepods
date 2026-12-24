@@ -43,6 +43,14 @@ For a first install or recovery, start with the signed phone release (1008 or ne
 > [!IMPORTANT]
 > Nearby Bluetooth clients can subscribe to your live heart rate while sharing is active. The watch relays AirPods samples only. It never substitutes wrist readings or generates simulated BPM.
 
+## Inspect AirPods reports on the phone
+
+Open **Heart Rate → Show sensor details**. The counters cover the current AirPods connection, including time before the relay started. Compare them at the start and end of a test, before disconnecting the earbuds. They reset on disconnect.
+
+- **Accepted** counts reports that passed the existing decoder checks. It does not confirm accuracy or delivery to Strava.
+- **Same BPM in a row** can rise even when other packet fields change. **Matching packet fingerprints** counts consecutive accepted reports with the same hash, a clue to possible repeats.
+- **Byte 2** and **byte 3** are experimental observations. Their meaning may vary by firmware. Neither changes the BPM or filters readings.
+
 ## Check the source
 
 The Pixel Watch 2 test confirmed that Strava received the earlier alternating 80/120 signal while Fitbit recorded. Live readings have also been reported in Strava. These observations do not establish sensor accuracy.

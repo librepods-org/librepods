@@ -283,6 +283,25 @@ fun HeartRateScreen(
 
             relay()
 
+            val reports = state.heartReports
+            val showReports = remember { androidx.compose.runtime.mutableStateOf(false) }
+            androidx.compose.material3.TextButton(onClick = { showReports.value = !showReports.value }) {
+                Text(if (showReports.value) "Hide sensor details" else "Show sensor details")
+            }
+            if (showReports.value) {
+                Text(
+                    "AirPods reports since connection\n" +
+                        "Accepted ${reports.accepted} • Skipped by status ${reports.statusRejected} • " +
+                        "Zero ${reports.zero} • Wrong size ${reports.malformed}\n" +
+                        "Same BPM in a row ${reports.sameBpmRun} • Longest ${reports.maxSameBpmRun}\n" +
+                        "Matching packet fingerprints ${reports.matchingPackets}\n" +
+                        "Last accepted byte 2 = ${reports.byte2 ?: "—"} • Below 128 on ${reports.below128} reports\n" +
+                        "Last accepted byte 3 = ${reports.byte3 ?: "—"} • Repeated ${reports.repeatedByte3} times\n" +
+                        "These fields are experimental. They do not measure accuracy or change your BPM.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
             AnimatedVisibility(visible = !healthPermissions.status.isGranted) {
                 StyledListItem(
                     contentText = stringResource(R.string.permission_healthconnect),

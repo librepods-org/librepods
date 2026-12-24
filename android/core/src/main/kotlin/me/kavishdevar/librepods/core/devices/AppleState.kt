@@ -13,6 +13,7 @@ import me.kavishdevar.librepods.core.data.apple.AccessoryState
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.audio.MicrophoneState
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
+import me.kavishdevar.librepods.core.data.heartrate.HeartReportStats
 import me.kavishdevar.librepods.core.data.recording.RecordingState
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -58,6 +59,7 @@ data class AppleState(
     val headphoneAccommodationEnabledForPhone: Boolean = false,
 
     val currentHeartRate: HeartRateSample? = null,
+    val heartReports: HeartReportStats = HeartReportStats(),
     val hrmState: BuddyState = BuddyState.INACTIVE,
     val heartRateInterval: Duration = 1.seconds,
 

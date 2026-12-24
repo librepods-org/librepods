@@ -1057,6 +1057,7 @@ class AACPManager(private val device: AppleDevice) {
                 aacpPackets = emptyList(),
                 headTrackingState = BuddyState.INACTIVE,
                 hrmState = BuddyState.INACTIVE,
+                heartReports = me.kavishdevar.librepods.core.data.heartrate.HeartReportStats(),
                 currentHeartRate = null
             )
         }
@@ -1180,39 +1181,13 @@ class AACPManager(private val device: AppleDevice) {
                 SensorServiceType.HEARTRATEv2 -> {
                     val payload = data.command.payload.toByteArray()
                     val timestamp = Clock.System.now()
-                    if (payload.size == 18) {
-                        if (payload[17].toInt() != 0) {
-                            Log.i(
-                                TAG,
-                                "Skipping payload: ${payload.toHexString()}"
-                            )
-                            return
-                        }
-
-                        val heartRate = payload[1].toInt() and 0xFF
-                        if (heartRate == 0) return
-
-                        Log.i(
-                            TAG,
-                            "hr: $heartRate bpm"
-                        )
-
-                        val heartRateSample = HeartRateSample(
-                            bpm = heartRate,
-                            timestamp = timestamp
-                        )
-
-                        device.updateState {
-                            it.copy(
-                                hrmState = BuddyState.ACTIVE,
-                                currentHeartRate = heartRateSample
-                            )
-                        }
-
-                    } else {
-                        Log.w(
-                            TAG,
-                            "Unexpected payload size for HEARTRATEv2: ${payload.size}, payload: ${payload.toHexString()}"
+                    device.updateState { state ->
+                        val (reports, bpm) = state.heartReports.read(payload, state.currentHeartRate?.bpm)
+                        if (bpm == null) state.copy(heartReports = reports)
+                        else state.copy(
+                            heartReports = reports,
+                            hrmState = BuddyState.ACTIVE,
+                            currentHeartRate = HeartRateSample(bpm = bpm, timestamp = timestamp)
                         )
                     }
                 }
