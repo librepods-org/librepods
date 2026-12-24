@@ -81,7 +81,6 @@ internal object LiveRelay {
                 var previous = device.state.value.currentHeartRate?.timestamp?.toEpochMilliseconds() ?: 0L
                 val readings = Readings(previous,started)
                 var nextPing = 0L
-                var nextSensorRetry = started + 15000L
                 var ready = false
                 if (device.state.value.hrmState == BuddyState.INACTIVE) {
                     ownsHr = device.startHr()
@@ -91,19 +90,28 @@ internal object LiveRelay {
                     val now = elapsedRealtime()
                     if (now - started >= 4*3600000L) { end = context.getString(R.string.relay_time_limit); break }
                     if (now - lastReply >= LINK_TIMEOUT) { end = problem; break }
-                    if (readings.quietFor(now) >= SENSOR_TIMEOUT) { end = context.getString(R.string.relay_no_readings); break }
-                    if (now >= nextSensorRetry && readings.quietFor(now) >= 15000L &&
-                        device.connectionState.value == ConnectionState.CONNECTED) {
-                        nextSensorRetry = now + 15000L
-                        val inactive = device.state.value.hrmState == BuddyState.INACTIVE
-                        if (runCatching { device.startHr() }.getOrDefault(false) && inactive) ownsHr = true
-                    }
                     val sample = device.state.value.currentHeartRate
                     val stamp = sample?.timestamp?.toEpochMilliseconds() ?: 0L
-                    // Count readings as they arrive, even while the watch cannot take them yet.
-                    if (sample != null) readings.observe(stamp,sample.bpm,now)
                     val fresh = sample != null && sample.bpm in 1..255 && stamp > previous &&
                         System.currentTimeMillis()-stamp in 0L..3000L
+                    // Check for recovery before timing out, even while reconnecting to the watch.
+                    if (fresh) readings.observe(stamp,checkNotNull(sample).bpm,now)
+                    if (readings.expired(now)) {
+                        end = context.getString(if (readings.received()) R.string.relay_gap_timeout
+                            else R.string.relay_no_readings)
+                        break
+                    }
+                    if (device.connectionState.value == ConnectionState.CONNECTED) {
+                        val inactive = device.state.value.hrmState == BuddyState.INACTIVE
+                        val retry = readings.retry(now, ownsHr && !inactive && !device.settings.value.hrmAlertEnabled)
+                        if (retry != Readings.Retry.NONE && device.state.value.currentHeartRate == sample) {
+                            if (retry == Readings.Retry.RESTART && runCatching { device.stopHr() }.getOrDefault(false)) {
+                                delay(250)
+                            }
+                            ensureActive()
+                            if (runCatching { device.startHr() }.getOrDefault(false) && inactive) ownsHr = true
+                        }
+                    }
                     if (ready && !fresh && now < nextPing) { delay(220); continue }
                     try {
                         val reply = when {

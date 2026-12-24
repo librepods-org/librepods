@@ -56,7 +56,9 @@ For a quick check, leave Fitbit running and stop the relay while watching Strava
 | Waiting for app | Open Strava's heart-rate sensor picker and reconnect the sensor. |
 | Watch still on an older version | Resend the watch update, then open **Updates → Install** on the watch. If its installer is unavailable, use wireless ADB with the matching signed APK. |
 
-The phone retries an interrupted link. The relay stops after 60 seconds without contact, two minutes without fresh readings, or four hours total. If a forced close interrupts Bluetooth name restoration, reopen the watch app with Bluetooth enabled.
+Update both apps for automatic recovery. If readings pause, the phone requests the AirPods sensor again after six seconds. The watch shows the gap duration and forwards only fresh readings when they return. If you see **Waiting for app** or **Waiting to reconnect**, check the sensor connection in Strava. The relay cannot backfill missing samples.
+
+The relay stops after 60 seconds without phone–watch contact, two minutes waiting for the first reading, ten minutes without another reading, or four hours total. Tap **Stop relay** when you finish. If a forced close interrupts Bluetooth name restoration, reopen the watch app with Bluetooth enabled.
 
 ## Updates and development
 

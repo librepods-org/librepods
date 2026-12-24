@@ -23,8 +23,10 @@ If the process is killed, reopen the watch app with Bluetooth on to retry recove
 Only live samples from the selected LibrePods device are forwarded. The watch
 never reads wrist data. BLE heart rate is visible to nearby subscribing clients.
 The phone retries the same watch after a transport failure. Sessions stop after
-60 seconds without a link, two minutes without a fresh reading, or four hours
-total. No background scanning is scheduled by the live relay.
+60 seconds without a link, two minutes waiting for the first reading, ten minutes
+between readings, or four hours total. During a gap the watch keeps the Bluetooth
+session available and resumes on the next fresh sample. No background scanning
+is scheduled by the live relay.
 
 Build from android with JDK 21 using
 `./gradlew :updates:testDebugUnitTest :wear:assembleDebug :app:assembleFossDebug`.

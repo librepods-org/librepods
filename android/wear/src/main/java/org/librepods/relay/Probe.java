@@ -176,8 +176,9 @@ public class Probe extends Service {
     String describe() {
         if (!running) return "END " + status;
         if (!advertisingNow) return "Starting Bluetooth…";
-        String reading = bpm == 0 || SystemClock.elapsedRealtime()-LiveListener.lastReading > 5000
-            ? "Waiting for AirPods" : bpm + " BPM";
+        long quiet = SystemClock.elapsedRealtime() - LiveListener.lastReading;
+        String reading = bpm == 0 ? "Waiting for AirPods" : quiet > 5000
+            ? "AirPods signal lost for " + quiet / 1000 + "s • retrying" : bpm + " BPM";
         String label = LiveListener.rename && !BluetoothName.LABEL.equals(adapter.getName())
             ? "\nUsing watch name" : "";
         return reading + "\n" + (clients.isEmpty() ? (subscribed ? "Waiting to reconnect" : "Waiting for app")
@@ -188,7 +189,10 @@ public class Probe extends Service {
     void tick() {
         long now = SystemClock.elapsedRealtime();
         if (!LiveListener.pending()) { fail("Phone disconnected"); return; }
-        if (now - LiveListener.lastReading >= RelayPacket.SENSOR_TIMEOUT) { fail("No recent BPM"); return; }
+        if (org.librepods.updates.Readings.expired(LiveListener.previous != 0, now - LiveListener.lastReading)) {
+            fail("No recent BPM");
+            return;
+        }
         if (now - start >= 4*3600000L) { fail("Session limit"); return; }
         if (now >= renewAt) {
             if (renewAt != 0) lock.acquire(75000);

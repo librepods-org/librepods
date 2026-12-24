@@ -481,6 +481,7 @@
     <string name="relay_start_on_watch">Open LibrePods Relay on the watch and tap Start relay.</string>
     <string name="relay_no_monitoring">Could not start AirPods monitoring</string>
     <string name="relay_no_readings">No fresh AirPods readings for two minutes</string>
+    <string name="relay_gap_timeout">No fresh AirPods readings for 10 minutes. Check the fit and restart the relay.</string>
     <string name="relay_time_limit">Four-hour limit reached</string>
     <string name="relay_start_failed">Could not start relay. Reconnect your AirPods.</string>
     <string name="relay_stopping">Stopping…</string>

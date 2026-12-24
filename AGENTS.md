@@ -8,7 +8,7 @@ This guide applies across the repository. The default branch is `main` in `Menac
 - Keep live samples tied to the selected device and active session. Reject malformed, duplicate, out-of-order and stale samples. Never fill gaps with wrist data, remembered BPM or test values.
 - Preserve phone Start and Stop, the visible watch fallback when background startup fails, and manual stop on the watch. Only stop AirPods monitoring that the relay started.
 - Preserve the existing watch pairing. A cached Pixel Watch label in Strava is expected. Do not recommend unpairing to fix a label. Keep the temporary Bluetooth name optional and restore the prior name without overwriting a subsequent manual rename.
-- Do not start a second watch exercise session. Keep Bluetooth advertising and wake locks bounded to active sessions. Current limits are 60 seconds without contact, two minutes without fresh readings and four hours total.
+- Do not start a second watch exercise session. Keep Bluetooth advertising and wake locks bounded to active sessions. Current limits are 60 seconds without contact, two minutes for the first reading, ten minutes between readings and four hours total. Only cycle monitoring owned exclusively by the relay.
 - Keep credentials, private keys, pairing codes, device identifiers, raw heart-rate traces and workout routes out of commits, screenshots and shared logs.
 
 ## Where to work
