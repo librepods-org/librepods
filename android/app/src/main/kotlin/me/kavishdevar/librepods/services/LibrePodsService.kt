@@ -177,6 +177,7 @@ class LibrePodsService: Service() {
                 attemptConnect("phone")
                 _devices.value.values.firstOrNull { device ->
                     device is AppleDevice &&
+                    device.settings.value.headGesturesEnabled &&
                     device.connectionState.value == ConnectionState.CONNECTED &&
                     device.state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
                 }?.let { device ->
