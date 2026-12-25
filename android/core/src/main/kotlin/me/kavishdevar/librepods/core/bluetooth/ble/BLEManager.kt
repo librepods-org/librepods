@@ -65,12 +65,12 @@ class BLEManager(
 
     private val lastSeenMap = mutableMapOf<MacAddress, Long>()
     private var connectionTimeoutJob: Job? = null
+    // The timeout checker can run as soon as the init block launches it.
+    private val timeoutDuration = 5.seconds
 
     init {
         startTimeoutChecker()
     }
-
-    private val timeoutDuration = 5.seconds
 
     private fun startTimeoutChecker() {
         connectionTimeoutJob = scope.launch {
