@@ -76,23 +76,30 @@ class AACPManager(private val device: AppleDevice) {
 
     private val rtBuddyManager = RTBuddyManager(::sendPacket)
 
-    private suspend fun BluetoothSocket.sendDelayedInitPackets() {
+    private val startup = StartupProfile()
+
+    private suspend fun BluetoothSocket.sendDelayedInitPackets(evidence: StartupEvidence, first: Boolean) {
         if (ownsSocket(this) && isConnected) {
             Log.i(TAG, "initializing connection")
 
-            connectService4()
+            if (!connectService4()) evidence.uncertain = true
             delay(200.milliseconds)
             if (!ownsSocket(this)) return
-            sendSourceFeatureCapabilities()
+            if (!sendSourceFeatureCapabilities()) evidence.uncertain = true
             delay(200.milliseconds)
             if (!ownsSocket(this)) return
-            sendNotificationRequest()
+            // Some devices stay silent until subscribed. Never wait on the retry.
+            if (first && !evidence.awaitFirstRead()) evidence.uncertain = true
+            if (!ownsSocket(this)) return
+            if (!first) evidence.expectBattery()
+            if (!sendNotificationRequest()) evidence.uncertain = true
             delay(200.milliseconds)
             if (!ownsSocket(this)) return
-            sendCountryCode()
+            if (!sendCountryCode()) evidence.uncertain = true
             delay(200.milliseconds)
             if (!ownsSocket(this)) return
-            sendRequestMagicKeys((MagicKeyType.IRK.value + MagicKeyType.ENC_KEY.value).toByte())
+            val keys = (MagicKeyType.IRK.value + MagicKeyType.ENC_KEY.value).toByte()
+            if (!sendRequestMagicKeys(keys)) evidence.uncertain = true
         }
     }
 
@@ -119,13 +126,24 @@ class AACPManager(private val device: AppleDevice) {
                 return false
             }
 
-            if (!ownsSocket(socket) || !socket.isConnected) return false
+            val session = synchronized(this@AACPManager) {
+                if (!ownsSocket(socket) || !socket.isConnected) return false
+                startup.begin()
+            }
             Log.i(TAG, "connected!")
 
-            CoroutineScope(Dispatchers.IO).launch {
-                sendDelayedInitPackets()
-                delay(3.seconds) // just android stuff ig
-                sendDelayedInitPackets()
+            val evidence = StartupEvidence()
+            val initialization = CoroutineScope(Dispatchers.IO).launch {
+                sendDelayedInitPackets(evidence, first = true)
+                delay(3.seconds)
+                if (!ownsSocket(socket) || !isConnected) return@launch
+                if (startup.decide(session, evidence.snapshot()) == StartupDecision.COMPLETE) return@launch
+
+                sendDelayedInitPackets(evidence, first = false)
+                delay(3.seconds)
+                if (ownsSocket(socket) && isConnected) {
+                    startup.learn(session, evidence.snapshot())
+                }
             }
 
             CoroutineScope(Dispatchers.IO).launch {
@@ -139,7 +157,9 @@ class AACPManager(private val device: AppleDevice) {
                         if (bytesRead > 0) {
                             data = buffer.copyOfRange(0, bytesRead)
                             try {
-                                if (ownsSocket(socket)) processPacket(data)
+                                if (!ownsSocket(socket)) break
+                                if (initialization.isActive) evidence.onRead { processPacket(data, evidence) }
+                                else processPacket(data)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error processing received packet: ${e.message}")
                                 e.printStackTrace()
@@ -199,25 +219,31 @@ class AACPManager(private val device: AppleDevice) {
     }
 
     @OptIn(ExperimentalStdlibApi::class)
-    fun processPacket(packet: ByteArray) {
-        if (!packet.toHexString().startsWith("04000400")) {
+    private fun processPacket(packet: ByteArray, evidence: StartupEvidence? = null) {
+        val header = packet.toHexString(0, minOf(4, packet.size))
+        if (packet.size >= 6 && header == "01000400") return // Service 4 connect response
+        if (header != "04000400") {
             Log.w(
                 TAG, "Received packet does not start with expected header: ${
                     packet.joinToString(" ") {
                         "%02X".format(it)
                     }
                 }")
+            evidence?.uncertain = true
             return
         }
         if (packet.size < 6) {
             Log.w(
                 TAG, "Received packet too short: ${packet.joinToString(" ") { "%02X".format(it) }}"
             )
+            evidence?.uncertain = true
             return
         }
 //        Log.d(TAG, "received packet: ${packet.toHexString()}")
         val opcode = packet[4]
-        when (MessageOpcode.fromByte(opcode)) {
+        val kind = MessageOpcode.fromByte(opcode)
+        var command: Int? = null
+        when (kind) {
             MessageOpcode.BUD_ROLE -> {
                 val packet = BudRolePacket.parse(packet)
 
@@ -235,9 +261,11 @@ class AACPManager(private val device: AppleDevice) {
                     payload = payload
                 )
 
+                val capabilities = parseCapabilitiesResponse(packet.rawPacket)
+                evidence?.capabilities(capabilities.map { it.capability.value })
                 device.updateState {
                     it.copy(
-                        capabilities = parseCapabilitiesResponse(packet.rawPacket),
+                        capabilities = capabilities,
                         aacpPackets = it.aacpPackets + packet
                     )
                 }
@@ -245,6 +273,10 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.BATTERY_INFO -> {
                 val batteryPacket = BatteryInfoPacket.parse(packet)
+                if (evidence != null) {
+                    if (batteryPacket.batteries.any { it.level !in 0..100 }) evidence.uncertain = true
+                    evidence.battery(batteryPacket.batteries.map { it.component.name })
+                }
                 val cacheDisconnectedComponentBattery =
                     device.settings.value.cacheDisconnectedComponentBattery
 
@@ -282,6 +314,7 @@ class AACPManager(private val device: AppleDevice) {
             MessageOpcode.CONTROL_COMMAND -> {
                 val controlCommandPacket = ControlCommandPacket.parse(packet)
                 val controlCommand = controlCommandPacket.controlCommand
+                command = controlCommand.identifier.value.toInt() and 0xff
 
                 Log.i(TAG, "Received control command: ${controlCommand.identifier}, value: ${controlCommand.value.toHexString()}")
 
@@ -362,6 +395,9 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.MAGIC_KEYS_RESPONSE -> {
                 val packet = MagicKeyResponsePacket.parse(packet)
+                if (evidence != null && (packet.magicKeys[MagicKeyType.IRK]?.isNotEmpty() != true ||
+                    packet.magicKeys[MagicKeyType.ENC_KEY]?.isNotEmpty() != true)
+                ) evidence.uncertain = true
 
                 device.updateState {
                     it.copy(magicKeys = packet.magicKeys)
@@ -404,6 +440,7 @@ class AACPManager(private val device: AppleDevice) {
                         )
                     }
                 } catch (e: Exception) {
+                    evidence?.uncertain = true
                     Log.e(TAG, "Error parsing audio source response: ${e.message}")
                 }
             }
@@ -419,6 +456,7 @@ class AACPManager(private val device: AppleDevice) {
                         )
                     }
                 } catch (e: Exception) {
+                    evidence?.uncertain = true
                     Log.e(TAG, "Error parsing connected devices response: ${e.message}")
                 }
             }
@@ -485,6 +523,7 @@ class AACPManager(private val device: AppleDevice) {
                         TAG,
                         "Received HEADPHONE_ACCOMMODATION packet of unexpected size: ${packet.size}, expected 140"
                     )
+                    evidence?.uncertain = true
                     return
                 }
                 if (packet[6] != 0x84.toByte()) {
@@ -492,6 +531,7 @@ class AACPManager(private val device: AppleDevice) {
                         TAG,
                         "Received HEADPHONE_ACCOMMODATION packet with unexpected identifier: ${packet[6].toHexString()}, expected 0x84"
                     )
+                    evidence?.uncertain = true
                     return
                 }
 
@@ -535,7 +575,9 @@ class AACPManager(private val device: AppleDevice) {
                         aacpPackets = it.aacpPackets + informationPacket
                     )
                 }
-                device.updateMetadata { informationPacket.metadata }
+                val metadata = informationPacket.metadata
+                evidence?.identify(metadata.modelNumber, metadata.version1, metadata.version2, metadata.version3)
+                device.updateMetadata { metadata }
             }
 
             MessageOpcode.CUSTOM_EQ -> {
@@ -551,6 +593,7 @@ class AACPManager(private val device: AppleDevice) {
                         )
                     }
                 } catch (e: Exception) {
+                    evidence?.uncertain = true
                     Log.e(TAG, "Failed to parse custom EQ packet", e)
                 }
             }
@@ -561,6 +604,7 @@ class AACPManager(private val device: AppleDevice) {
                         device.emitMicrophoneFrame(frame)
                     }
                 } catch (e: Exception) {
+                    evidence?.uncertain = true
                     Log.e(TAG, "Failed to parse microphoneState packet", e)
                 }
             }
@@ -580,6 +624,7 @@ class AACPManager(private val device: AppleDevice) {
                         )
                     }
                 } catch (e: Exception) {
+                    evidence?.uncertain = true
                     Log.e(TAG, "Failed to parse MAC address packet", e)
                 }
             }
@@ -597,6 +642,7 @@ class AACPManager(private val device: AppleDevice) {
                 Log.d(TAG, "Unhandled messageOpcode received: 0x${opcode.toHexString()}")
             }
         }
+        if (kind is MessageOpcode) evidence?.record(kind, command) else evidence?.uncertain = true
     }
 
     fun sendControlCommand(identifier: Byte, value: ByteArray): Boolean {
@@ -1007,7 +1053,7 @@ class AACPManager(private val device: AppleDevice) {
         }
     }
 
-    fun sendCountryCode() {
+    fun sendCountryCode(): Boolean {
         val payload = byteArrayOf(
             0x00, 0xFF.toByte(),
             0xFF.toByte(), 0xFF.toByte(),
@@ -1020,7 +1066,7 @@ class AACPManager(private val device: AppleDevice) {
             payload = payload
         )
 
-        sendPacket(packet)
+        return sendPacket(packet)
     }
 
     fun disconnect() {
