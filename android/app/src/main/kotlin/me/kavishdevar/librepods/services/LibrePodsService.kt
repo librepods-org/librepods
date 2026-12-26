@@ -348,6 +348,9 @@ class LibrePodsService: Service() {
 
     override fun onBind(intent: Intent?): IBinder = binder
 
+    private fun isLinked(bluetoothDevice: BluetoothDevice) =
+        BluetoothDevice::class.java.getMethod("isConnected").invoke(bluetoothDevice) as Boolean
+
     private fun onDeviceConnected(bluetoothDevice: BluetoothDevice) {
         if (devices.value[MacAddress(bluetoothDevice.address)]?.connectionState?.value == ConnectionState.CONNECTED) {
             Log.d(TAG, "Device already connected: ${bluetoothDevice.address}")
@@ -461,7 +464,13 @@ class LibrePodsService: Service() {
                         )
                     )
 
-                    BluetoothDevice.ACTION_UUID -> onDeviceConnected(bluetoothDevice)
+                    // SDP results also arrive after the link has dropped; connecting then would page
+                    // the AirPods away from the device that just took them.
+                    BluetoothDevice.ACTION_UUID -> if (isLinked(bluetoothDevice)) {
+                        onDeviceConnected(bluetoothDevice)
+                    } else {
+                        Log.d(TAG, "Ignoring UUID result without an ACL link")
+                    }
                 }
             }
         }
