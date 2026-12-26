@@ -412,7 +412,7 @@ class LibrePodsService: Service() {
     private fun onDeviceDisconnected(mac: MacAddress) {
         Log.i(TAG, "Device disconnected: $mac")
         val device = devices.value[mac]?: return
-        device.disconnect()
+        device.disconnect(disconnectBluetooth = false)
         updateDeviceNotification(device = device)
     }
 

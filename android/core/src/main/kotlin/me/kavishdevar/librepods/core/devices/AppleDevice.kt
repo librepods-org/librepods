@@ -165,7 +165,7 @@ class AppleDevice(
         return success
     }
 
-    override fun disconnect() {
+    override fun disconnect(disconnectBluetooth: Boolean) {
         _state.update {
             it.copy(
                 lastDisconnected = System.currentTimeMillis()
@@ -178,7 +178,7 @@ class AppleDevice(
         aacp.disconnect()
 //        att.disconnect()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+        if (disconnectBluetooth && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
             try {
                 bluetoothDevice.disconnect()
             } catch (e: Exception) {
