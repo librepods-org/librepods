@@ -10,16 +10,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.delay
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
@@ -27,7 +29,11 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffol
 import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.seconds
+
+private val reportDelays = listOf(50f, 100f, 250f, 500f, 750f, 1000f, 1500f, 2000f, 2500f)
 
 @Composable
 fun BLESettingsScreenRoute(
@@ -106,23 +112,33 @@ fun BLESettingsScreen(
                 )
             }
 
-            val sliderValue = remember { mutableFloatStateOf(reportDelay.toFloat()) }
+            var sliderValue by remember(reportDelay) { mutableFloatStateOf(reportDelay.toFloat()) }
+            var pendingDelay by remember { mutableStateOf<Long?>(null) }
 
-            LaunchedEffect(sliderValue) {
-                snapshotFlow { sliderValue.floatValue }
-                    .debounce(1.seconds)
-                    .collect { newValue ->
-                        onReportDelayChanged(newValue.toLong())
-                    }
+            LaunchedEffect(pendingDelay) {
+                val value = pendingDelay ?: return@LaunchedEffect
+                delay(1.seconds)
+                onReportDelayChanged(value)
+                pendingDelay = null
+            }
+
+            DisposableEffect(Unit) {
+                onDispose { pendingDelay?.let(onReportDelayChanged) }
             }
 
             StyledSlider(
                 label = stringResource(R.string.ble_report_delay),
-                value = sliderValue.floatValue,
-                onValueChange = { sliderValue.floatValue = it },
-                valueRange = 50f..2500f,
-                snapPoints = listOf(50f, 100f, 250f, 500f, 750f, 1000f, 1500f, 2000f, 2500f),
-                description = sliderValue.floatValue.toString() + "ms",
+                value = sliderValue,
+                onValueChange = { value ->
+                    // Keep the drag continuous even when small movements land near a tick.
+                    sliderValue = value
+                    val nearest = reportDelays.minBy { abs(it - value) }
+                    val selected = if (abs(nearest - value) <= 20f) nearest else value
+                    pendingDelay = selected.roundToLong().takeUnless { it == reportDelay }
+                },
+                valueRange = reportDelays.first()..reportDelays.last(),
+                snapPoints = reportDelays,
+                description = "${pendingDelay ?: reportDelay} ms",
                 independent = true // i thought I got rid of all this lol <- TODO
             )
 
