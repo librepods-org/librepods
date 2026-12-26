@@ -9,7 +9,7 @@ use crate::bluetooth::le::start_le_monitor;
 use crate::bluetooth::managers::DeviceManagers;
 use crate::devices::enums::DeviceData;
 use crate::ui::messages::BluetoothUIMessage;
-use crate::ui::tray::MyTray;
+use crate::ui::tray::{MyTray, watch_system_theme};
 use crate::utils::{get_app_settings_path, get_devices_path};
 use bluer::{Address, InternalErrorKind};
 use clap::Parser;
@@ -144,10 +144,27 @@ async fn async_main(
             allow_off_option: None,
             command_tx: None,
             ui_tx: Some(ui_tx.clone()),
+            light_theme: false,
         };
         let handle = tray.spawn().await.unwrap();
         Some(handle)
     };
+
+    if let Some(handle) = tray_handle.clone() {
+        let (theme_tx, mut theme_rx) = unbounded_channel();
+        std::thread::spawn(move || {
+            if let Err(e) = watch_system_theme(theme_tx) {
+                warn!("Failed to watch the system theme: {}", e);
+            }
+        });
+        tokio::spawn(async move {
+            while let Some(light) = theme_rx.recv().await {
+                handle
+                    .update(|tray: &mut MyTray| tray.light_theme = light)
+                    .await;
+            }
+        });
+    }
 
     let session = bluer::Session::new().await?;
     let adapter = session.default_adapter().await?;
