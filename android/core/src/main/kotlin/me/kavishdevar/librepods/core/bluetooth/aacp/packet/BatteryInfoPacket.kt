@@ -26,13 +26,17 @@ data class BatteryInfoPacket(
         fun parse(
             packet: ByteArray,
         ): BatteryInfoPacket {
-            val payload = packet.sliceArray(6 until packet.size)
+            require(packet.size >= 7) { "Missing battery count" }
+            val batteryCount = packet[6].toInt() and 0xFF
+            val entrySize = 5
+            require(batteryCount > 0 && packet.size >= 7 + batteryCount * entrySize) {
+                "Invalid battery report: $batteryCount entries in ${packet.size} bytes"
+            }
 
-            var offset = 0
-            val batteryCount = payload[offset].toInt()
+            val payload = packet.sliceArray(6 until packet.size)
             val batteries = mutableSetOf<Battery>()
-            offset += 1
             for (i in 0 until batteryCount) {
+                val offset = 1 + i * entrySize
                 val componentByte = payload[offset]
                 val component = BatteryComponent.fromAirPodsByte(componentByte)
                 val levelByte = payload[offset + 2]
@@ -43,7 +47,6 @@ data class BatteryInfoPacket(
                 Log.i(TAG, "parsed battery#$i: component=${component.name}, level=$level, status=${status.name}")
 
                 batteries.add(Battery(component, level, status, BatterySource.AACP, System.currentTimeMillis()))
-                offset += 5
             }
             Log.i(TAG, "parsed Battery Info: $batteries")
 
