@@ -209,14 +209,18 @@ class AppleDevice(
         if (!_manualConnectPending.compareAndSet(false, true)) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
-                if (bluetoothDevice.isConnected(BluetoothDevice.TRANSPORT_BREDR)) {
-                    connect()
-                    return
-                }
+                // An existing link won't emit another ACL_CONNECTED, even if an audio profile is missing.
+                val connected = bluetoothDevice.isConnected(BluetoothDevice.TRANSPORT_BREDR)
+                if (connected) connect()
+
                 val manager = context.getSystemService(CompanionDeviceManager::class.java)
                 val associated = manager?.myAssociations?.any {
                     it.deviceMacAddress?.toString().equals(macAddress.value, true)
                 } == true
+                if (connected) {
+                    if (associated) bluetoothDevice.connect()
+                    return
+                }
                 if (associated && requestBluetoothConnection()) return
             }
             if (connectionState.value == ConnectionState.AVAILABLE) connect()
