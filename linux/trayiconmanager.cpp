@@ -5,7 +5,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QPainter>
+#include <QEvent>
+#include <QPalette>
 #include <QFont>
+#include <QFontMetrics>
 #include <QColor>
 #include <QActionGroup>
 
@@ -25,6 +28,16 @@ TrayIconManager::TrayIconManager(QObject *parent) : QObject(parent)
     connect(trayIcon, &QSystemTrayIcon::activated, this, &TrayIconManager::onTrayIconActivated);
 
     trayIcon->show();
+
+    qApp->installEventFilter(this);
+}
+
+bool TrayIconManager::eventFilter(QObject *watched, QEvent *event)
+{
+    // Redraw the battery text when the theme changes
+    if (m_trayUsesThemeColor && watched == qApp && event->type() == QEvent::ApplicationPaletteChange)
+        redrawBatteryIcon();
+    return QObject::eventFilter(watched, event);
 }
 
 void TrayIconManager::showNotification(const QString &title, const QString &message)
@@ -37,6 +50,7 @@ void TrayIconManager::showNotification(const QString &title, const QString &mess
 void TrayIconManager::TrayIconManager::updateBatteryStatus(const QString &status)
 {
     trayIcon->setToolTip(tr("Battery Status: ") + status);
+    m_batteryStatus = status;
     updateIconFromBattery(status);
 }
 
@@ -105,6 +119,12 @@ void TrayIconManager::setupMenuActions()
     connect(quitAction, &QAction::triggered, qApp, &QApplication::quit);
 }
 
+void TrayIconManager::redrawBatteryIcon()
+{
+    if (!m_batteryStatus.isEmpty())
+        updateIconFromBattery(m_batteryStatus);
+}
+
 void TrayIconManager::updateIconFromBattery(const QString &status)
 {
     int leftLevel = 0;
@@ -125,12 +145,20 @@ void TrayIconManager::updateIconFromBattery(const QString &status)
         }
     }
 
-    QPixmap pixmap(32, 32);
+    QPixmap pixmap(64, 64);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
-    painter.setPen(Qt::white);
-    painter.setFont(QFont("Arial", 12, QFont::Bold));
-    painter.drawText(pixmap.rect(), Qt::AlignCenter, QString::number(minLevel) + "%");
+    // White by default: the panel can be dark while the application theme is light
+    painter.setPen(m_trayUsesThemeColor ? qApp->palette().color(QPalette::WindowText) : QColor(Qt::white));
+
+    const QString text = QString::number(minLevel) + "%";
+    QFont font("Arial", -1, QFont::Bold);
+    font.setPixelSize(32);
+    const int textWidth = QFontMetrics(font).horizontalAdvance(text);
+    if (textWidth > pixmap.width())
+        font.setPixelSize(font.pixelSize() * pixmap.width() / textWidth);
+    painter.setFont(font);
+    painter.drawText(pixmap.rect(), Qt::AlignCenter, text);
     painter.end();
 
     trayIcon->setIcon(QIcon(pixmap));

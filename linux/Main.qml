@@ -242,6 +242,12 @@ ApplicationWindow {
                     }
 
                     Switch {
+                        text: qsTr("Use Theme Color for Tray Battery Text")
+                        checked: airPodsTrayApp.trayUsesThemeColor
+                        onCheckedChanged: airPodsTrayApp.trayUsesThemeColor = checked
+                    }
+
+                    Switch {
                         visible: airPodsTrayApp.airpodsConnected
                         text: qsTr("One Bud ANC Mode")
                         checked: airPodsTrayApp.deviceInfo.oneBudANCMode
