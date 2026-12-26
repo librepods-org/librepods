@@ -483,7 +483,8 @@ fun DeviceListScreen(
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                } else {
+                                                }
+                                                if (connectionState == ConnectionState.DISCONNECTED || connectionState == ConnectionState.AVAILABLE) {
                                                     Text(
                                                         text = stringResource(R.string.not_connected),
                                                         style = MaterialTheme.typography.bodySmall,
