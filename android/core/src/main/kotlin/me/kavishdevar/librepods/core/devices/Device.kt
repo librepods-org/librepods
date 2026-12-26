@@ -44,7 +44,7 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
 
     fun connect(): Boolean
 
-    fun disconnect()
+    fun disconnect(disconnectBluetooth: Boolean = true)
 
     fun createSocket(uuid: ParcelUuid, psm: Int) = createBluetoothSocket(
         adapter = bluetoothAdapter,

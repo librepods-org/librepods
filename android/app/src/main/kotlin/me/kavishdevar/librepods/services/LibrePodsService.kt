@@ -423,7 +423,7 @@ class LibrePodsService: Service() {
         connecting.remove(mac)?.cancel()
         if (disconnecting[mac]?.isActive == true) return
         disconnecting[mac] = serviceCoroutineScope.launch {
-            device.disconnect()
+            device.disconnect(disconnectBluetooth = false)
             updateDeviceNotification(device = device)
         }
     }
