@@ -1,11 +1,21 @@
 package me.kavishdevar.librepods.core.devices
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.companion.CompanionDeviceManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +27,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorServiceType
@@ -57,6 +68,9 @@ class AppleDevice(
 
     private val _connectionState = MutableStateFlow(currentState)
     override val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+
+    private val _manualConnectPending = MutableStateFlow(false)
+    val manualConnectPending = _manualConnectPending.asStateFlow()
 
     private val _events = MutableSharedFlow<AppleEvent>()
     val events = _events.asSharedFlow()
@@ -188,6 +202,61 @@ class AppleDevice(
 
         _connectionState.update {
             ConnectionState.DISCONNECTED
+        }
+    }
+
+    suspend fun connectManually() {
+        if (!_manualConnectPending.compareAndSet(false, true)) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+                if (bluetoothDevice.isConnected(BluetoothDevice.TRANSPORT_BREDR)) {
+                    connect()
+                    return
+                }
+                val manager = context.getSystemService(CompanionDeviceManager::class.java)
+                val associated = manager?.myAssociations?.any {
+                    it.deviceMacAddress?.toString().equals(macAddress.value, true)
+                } == true
+                if (associated && requestBluetoothConnection()) return
+            }
+            if (connectionState.value == ConnectionState.AVAILABLE) connect()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Bluetooth control unavailable", e)
+        } finally {
+            _manualConnectPending.value = false
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
+    private suspend fun requestBluetoothConnection(): Boolean {
+        val finished = CompletableDeferred<Unit>()
+        val receiver = object : BroadcastReceiver() {
+            // Calls and media can give up several seconds apart.
+            private val connecting = mutableSetOf<String>()
+
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) != bluetoothDevice) return
+                val action = intent.action ?: return
+                when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)) {
+                    BluetoothProfile.STATE_CONNECTING -> connecting.add(action)
+                    BluetoothProfile.STATE_CONNECTED -> finished.complete(Unit)
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        if (connecting.remove(action) && connecting.isEmpty()) finished.complete(Unit)
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED).apply {
+            addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+        }
+        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        try {
+            if (bluetoothDevice.connect() != BluetoothStatusCodes.SUCCESS) return false
+            // The ACL receiver starts AACP. Bound cleanup if Android drops a broadcast.
+            withTimeoutOrNull(30.seconds) { finished.await() }
+            return true
+        } finally {
+            context.unregisterReceiver(receiver)
         }
     }
 
