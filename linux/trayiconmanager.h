@@ -11,6 +11,7 @@ class TrayIconManager : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled WRITE setNotificationsEnabled NOTIFY notificationsEnabledChanged)
+    Q_PROPERTY(bool trayUsesThemeColor READ trayUsesThemeColor WRITE setTrayUsesThemeColor NOTIFY trayUsesThemeColorChanged)
 
 public:
     explicit TrayIconManager(QObject *parent = nullptr);
@@ -33,14 +34,30 @@ public:
         }
     }
 
+    bool trayUsesThemeColor() const { return m_trayUsesThemeColor; }
+    void setTrayUsesThemeColor(bool enabled)
+    {
+        if (m_trayUsesThemeColor != enabled)
+        {
+            m_trayUsesThemeColor = enabled;
+            redrawBatteryIcon();
+            emit trayUsesThemeColorChanged(enabled);
+        }
+    }
+
     void resetTrayIcon()
     {
+        m_batteryStatus.clear();
         trayIcon->setIcon(QIcon(":/icons/assets/airpods.png"));
         trayIcon->setToolTip("");
     }
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 signals:
     void notificationsEnabledChanged(bool enabled);
+    void trayUsesThemeColorChanged(bool enabled);
 
 private slots:
     void onTrayIconActivated(QSystemTrayIcon::ActivationReason reason);
@@ -51,10 +68,13 @@ private:
     QAction *caToggleAction;
     QActionGroup *noiseControlGroup;
     bool m_notificationsEnabled = true;
+    bool m_trayUsesThemeColor = false;
+    QString m_batteryStatus;
 
     void setupMenuActions();
 
     void updateIconFromBattery(const QString &status);
+    void redrawBatteryIcon();
 
 signals:
     void trayClicked();
