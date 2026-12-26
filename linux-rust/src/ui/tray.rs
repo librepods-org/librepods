@@ -1,7 +1,11 @@
 // use ksni::TrayMethods; // provides the spawn method
 
 use ab_glyph::{Font, ScaleFont};
+use dbus::arg::{RefArg, Variant};
+use dbus::blocking::Connection;
+use dbus::message::MatchRule;
 use ksni::{Icon, ToolTip};
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::bluetooth::aacp::{BatteryStatus, ControlCommandIdentifiers};
@@ -24,6 +28,7 @@ pub struct MyTray {
     pub allow_off_option: Option<u8>,
     pub command_tx: Option<UnboundedSender<(ControlCommandIdentifiers, Vec<u8>)>>,
     pub ui_tx: Option<UnboundedSender<BluetoothUIMessage>>,
+    pub light_theme: bool,
 }
 
 impl ksni::Tray for MyTray {
@@ -75,7 +80,13 @@ impl ksni::Tray for MyTray {
             .and_then(|v| v.get("tray_text_mode").cloned())
             .and_then(|ttm| serde_json::from_value(ttm).ok())
             .unwrap_or(false);
-        let icon = generate_icon(&text, text_mode, any_bud_charging);
+        let theme_color = settings
+            .clone()
+            .and_then(|v| v.get("tray_text_theme_color").cloned())
+            .and_then(|ttc| serde_json::from_value(ttc).ok())
+            .unwrap_or(false);
+        let dark_text = theme_color && self.light_theme;
+        let icon = generate_icon(&text, text_mode, any_bud_charging, dark_text);
         vec![icon]
     }
     fn tool_tip(&self) -> ToolTip {
@@ -193,7 +204,41 @@ impl ksni::Tray for MyTray {
     }
 }
 
-fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
+/// Sends whether the system prefers a light theme, now and on every change.
+pub fn watch_system_theme(tx: UnboundedSender<bool>) -> Result<(), dbus::Error> {
+    const NAMESPACE: &str = "org.freedesktop.appearance";
+    const KEY: &str = "color-scheme";
+    // 0: no preference, 1: dark, 2: light
+    let is_light = |value: &Variant<Box<dyn RefArg>>| value.0.as_u64() == Some(2);
+
+    let conn = Connection::new_session()?;
+    let rule = MatchRule::new_signal("org.freedesktop.portal.Settings", "SettingChanged");
+    let change_tx = tx.clone();
+    conn.add_match(rule, move |_: (), _, msg| {
+        if let Ok((namespace, key, value)) = msg.read3::<String, String, Variant<Box<dyn RefArg>>>()
+            && namespace == NAMESPACE
+            && key == KEY
+        {
+            let _ = change_tx.send(is_light(&value));
+        }
+        true
+    })?;
+
+    let proxy = conn.with_proxy(
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        Duration::from_secs(30), // the portal can be slow to start at login
+    );
+    let (value,): (Variant<Box<dyn RefArg>>,) =
+        proxy.method_call("org.freedesktop.portal.Settings", "Read", (NAMESPACE, KEY))?;
+    let _ = tx.send(is_light(&value));
+
+    loop {
+        conn.process(Duration::from_secs(60))?;
+    }
+}
+
+fn generate_icon(text: &str, text_mode: bool, charging: bool, dark_text: bool) -> Icon {
     use ab_glyph::{FontRef, PxScale};
     use image::{ImageBuffer, Rgba};
     use imageproc::drawing::draw_text_mut;
@@ -266,11 +311,12 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
         }
     } else {
         // battery text
-        let scale = PxScale::from(48.0);
-        let color = if charging {
-            Rgba([0u8, 255u8, 0u8, 255u8])
-        } else {
-            Rgba([255u8, 255u8, 255u8, 255u8])
+        let mut scale = PxScale::from(48.0);
+        let color = match (charging, dark_text) {
+            (true, false) => Rgba([0u8, 255u8, 0u8, 255u8]),
+            (true, true) => Rgba([0u8, 128u8, 0u8, 255u8]),
+            (false, false) => Rgba([255u8, 255u8, 255u8, 255u8]),
+            (false, true) => Rgba([0u8, 0u8, 0u8, 255u8]),
         };
 
         let scaled_font = font.as_scaled(scale);
@@ -278,6 +324,11 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
         for c in text.chars() {
             let glyph_id = font.glyph_id(c);
             text_width += scaled_font.h_advance(glyph_id);
+        }
+        // "100" is wider than the icon at full size
+        if text_width > width as f32 {
+            scale = PxScale::from(scale.y * width as f32 / text_width);
+            text_width = width as f32;
         }
         let x = ((width as f32 - text_width) / 2.0).max(0.0) as i32;
         let y = ((height as f32 - scale.y) / 2.0).max(0.0) as i32;
