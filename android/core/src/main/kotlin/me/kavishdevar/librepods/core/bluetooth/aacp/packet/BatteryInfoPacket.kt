@@ -22,6 +22,23 @@ data class BatteryInfoPacket(
 
     override val opcode: Opcode = MessageOpcode.BATTERY_INFO
 
+    internal fun mergeWith(previous: Set<Battery>, cacheDisconnected: Boolean): Set<Battery> {
+        val known = previous.associateBy { it.component }
+        val result = if (cacheDisconnected) known.toMutableMap() else mutableMapOf()
+        for (reading in batteries) {
+            val old = known[reading.component]
+            result[reading.component] = when {
+                cacheDisconnected && old != null && reading.status == BatteryStatus.DISCONNECTED ->
+                    reading.copy(level = old.level)
+                // A Pro 3 bud briefly reported 0xff while charging. A missing
+                // reading must not refresh the timestamp of a cached level.
+                reading.level !in 0..100 -> continue
+                else -> reading
+            }
+        }
+        return result.values.toSet()
+    }
+
     companion object {
         fun parse(
             packet: ByteArray,
@@ -36,7 +53,7 @@ data class BatteryInfoPacket(
                 val componentByte = payload[offset]
                 val component = BatteryComponent.fromAirPodsByte(componentByte)
                 val levelByte = payload[offset + 2]
-                val level = levelByte.toInt()
+                val level = levelByte.toInt() and 0xFF
                 val statusByte = payload[offset + 3]
                 val status = BatteryStatus.fromAirPodsByte(statusByte)
 
