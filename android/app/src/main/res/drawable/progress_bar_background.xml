@@ -3,8 +3,8 @@
     <item>
         <shape
             android:shape="ring"
-            android:innerRadiusRatio="3.0"
-            android:thickness="6dp">
+            android:innerRadiusRatio="2.6"
+            android:thicknessRatio="12">
             <solid android:color="#49474E" />
         </shape>
     </item>

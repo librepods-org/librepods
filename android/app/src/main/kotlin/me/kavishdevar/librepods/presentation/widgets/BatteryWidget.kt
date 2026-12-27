@@ -18,7 +18,17 @@
 
 package me.kavishdevar.librepods.presentation.widgets
 
+import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import kotlin.io.encoding.ExperimentalEncodingApi
+import android.content.Context
+import kotlinx.coroutines.flow.MutableSharedFlow
 
-class BatteryWidget : AppWidgetProvider()
+class BatteryWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        refresh.tryEmit(Unit)
+    }
+
+    companion object {
+        internal val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    }
+}

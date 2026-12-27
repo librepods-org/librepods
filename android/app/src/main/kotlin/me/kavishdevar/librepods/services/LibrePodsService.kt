@@ -43,6 +43,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -265,6 +266,9 @@ class LibrePodsService: Service() {
 
     override fun onCreate() {
         super.onCreate()
+        serviceCoroutineScope.launch {
+            BatteryWidget.refresh.onStart { emit(Unit) }.collect { updateWidgets() }
+        }
 
         observeAppSettings()
 
@@ -571,6 +575,7 @@ class LibrePodsService: Service() {
         serviceCoroutineScope.launch {
             var previousConnectionState = ConnectionState.DISCONNECTED
             device.connectionState.collect { state ->
+                if (previousConnectionState != state && (devices.value.size > 1 || state == ConnectionState.CONNECTED)) updateWidgets()
                 if (proximityCardWindow.isVisible) proximityCardWindow.updateConnectionState(state == ConnectionState.CONNECTED)
 
                 if (previousConnectionState == ConnectionState.DISCONNECTED && state == ConnectionState.AVAILABLE) {
@@ -1207,6 +1212,7 @@ class LibrePodsService: Service() {
         val appWidgetManager = AppWidgetManager.getInstance(this)
         val componentName = ComponentName(this, BatteryWidget::class.java)
         val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
+        if (widgetIds.isEmpty()) return
 
         val remoteViews = RemoteViews(packageName, R.layout.battery_widget).also { it ->
             val openActivityIntent = PendingIntent.getActivity(
@@ -1218,21 +1224,22 @@ class LibrePodsService: Service() {
             it.setOnClickPendingIntent(R.id.battery_widget, openActivityIntent)
 
             // TODO: device-specific widgets
-            val device =
-                devices.value.values.firstOrNull { it is AppleDevice && it.state.value.battery.any { it.level > 0 } } as? AppleDevice
+            val device = devices.value.values.filterIsInstance<AppleDevice>()
+                .filter { it.state.value.battery.any { battery -> battery.level in 0..100 } }
+                .maxByOrNull { it.connectionState.value == ConnectionState.CONNECTED }
 
             Log.d(TAG, "picked device: ${device?.macAddress?.toRedactedString()} for widget update")
 
             val leftBattery =
-                device?.state?.value?.battery?.find { it.component == BatteryComponent.LEFT }
+                device?.state?.value?.battery?.find { it.level in 0..100 && it.component == BatteryComponent.LEFT }
             val rightBattery =
-                device?.state?.value?.battery?.find { it.component == BatteryComponent.RIGHT }
+                device?.state?.value?.battery?.find { it.level in 0..100 && it.component == BatteryComponent.RIGHT }
             val caseBattery =
-                device?.state?.value?.battery?.find { it.component == BatteryComponent.CASE }
+                device?.state?.value?.battery?.find { it.level in 0..100 && it.component == BatteryComponent.CASE }
 
             it.setTextViewText(R.id.left_battery_widget, leftBattery?.let {
                 "${it.level}%"
-            } ?: "")
+            } ?: "—")
             it.setProgressBar(
                 R.id.left_battery_progress, 100, leftBattery?.level ?: 0, false
             )
@@ -1243,7 +1250,7 @@ class LibrePodsService: Service() {
 
             it.setTextViewText(R.id.right_battery_widget, rightBattery?.let {
                 "${it.level}%"
-            } ?: "")
+            } ?: "—")
             it.setProgressBar(
                 R.id.right_battery_progress, 100, rightBattery?.level ?: 0, false
             )
@@ -1254,7 +1261,7 @@ class LibrePodsService: Service() {
 
             it.setTextViewText(R.id.case_battery_widget, caseBattery?.let {
                 "${it.level}%"
-            } ?: "")
+            } ?: "—")
             it.setProgressBar(
                 R.id.case_battery_progress, 100, caseBattery?.level ?: 0, false
             )
