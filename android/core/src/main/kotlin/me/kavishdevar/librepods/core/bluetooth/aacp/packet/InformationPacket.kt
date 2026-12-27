@@ -21,27 +21,23 @@ data class InformationPacket(
         fun parse(
             packet: ByteArray,
         ): InformationPacket? {
-            if (packet.size < 6) return null
+            if (packet.size < 11) return null
             val payload = packet.copyOfRange(6, packet.size)
 
-            var index = 0
-            while (index < payload.size && payload[index] != 0x00.toByte()) index++
+            // 02, little-endian length, 04 00. The length includes 04 00.
+            val length = (payload[1].toInt() and 0xFF) or ((payload[2].toInt() and 0xFF) shl 8)
+            if (length > payload.size - 3) return null
 
+            // Empty fields still occupy a slot. Binary data follows the last string.
             val strings = mutableListOf<String>()
-            while (index < payload.size) {
-                // skip 0x00 bytes
-                while (index < payload.size && payload[index] == 0x00.toByte()) index++
-                if (index >= payload.size) break
-                val start = index
-                // find next 0x00 byte
-                while (index < payload.size && payload[index] != 0x00.toByte()) index++
-                val str = payload.sliceArray(start until index).decodeToString()
-                strings.add(str)
+            var start = 5
+            for (index in start until 3 + length) {
+                if (payload[index] != 0x00.toByte()) continue
+                strings.add(payload.decodeToString(start, index))
+                if (strings.size == 11) break
+                start = index + 1
             }
-
-            // The first field precedes the accessory name and model number.
-            if (strings.size < 3) return null
-            strings.removeAt(0)
+            if (strings.size < 2 || strings[0].isBlank() || strings[1].isBlank()) return null
 
             val model = AirPodsModel.fromModelNumber(strings[1])
 
