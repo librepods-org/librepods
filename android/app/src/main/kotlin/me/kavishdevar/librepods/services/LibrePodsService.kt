@@ -99,9 +99,6 @@ class LibrePodsService: Service() {
 
     private val serviceCoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    val irkMap = mutableMapOf<MacAddress, ByteArray>()
-    val encKeyMap = mutableMapOf<MacAddress, ByteArray>()
-
     private val eldDecoder = EldDecoder()
 
     private val wavWriters = mutableMapOf<Recording, WavWriter>()
@@ -131,10 +128,7 @@ class LibrePodsService: Service() {
             scanMode = ScanSettings.SCAN_MODE_BALANCED,
             reportDelay = 500L,
 
-            getDevices = { devices.value },
-
-            irkMap = irkMap,
-            encKeyMap = encKeyMap
+            getDevices = { devices.value }
         )
     }
 
@@ -517,15 +511,13 @@ class LibrePodsService: Service() {
                     // load irk at the earliest so we can start parsing
                     val irk = entity.cache.magicKeys[MagicKeyType.IRK]
                     if (irk != null) {
-                        irkMap[device.macAddress] = irk
-                        bleManager.updateIrkMap(irkMap)
+                        bleManager.updateIrk(device.macAddress, irk)
                         Log.d(TAG, "Loaded IRK for device ${device.macAddress.toRedactedString()}")
                     }
 
                     val encKey = entity.cache.magicKeys[MagicKeyType.ENC_KEY]
                     if (encKey != null) {
-                        encKeyMap[device.macAddress] = encKey
-                        bleManager.updateEncKeyMap(encKeyMap)
+                        bleManager.updateEncKey(device.macAddress, encKey)
                         Log.d(TAG, "Loaded ENC_KEY for device ${device.macAddress.toRedactedString()}")
                     }
 

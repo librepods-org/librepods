@@ -10,6 +10,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,9 +46,6 @@ class BLEManager(
     private var reportDelay: Long,
 
     private val getDevices: () -> Map<MacAddress, Device<*, *, *>>,
-
-    private var irkMap: Map<MacAddress, ByteArray>,
-    private var encKeyMap: Map<MacAddress, ByteArray>,
 ) {
     companion object {
         private const val TAG = "BLEManager"
@@ -57,9 +55,11 @@ class BLEManager(
         context.getSystemService(BluetoothManager::class.java)?.adapter
     }
 
+    private val irkMap = ConcurrentHashMap<MacAddress, ByteArray>()
+    private val encKeyMap = ConcurrentHashMap<MacAddress, ByteArray>()
     private val rpasByPublicMac = mutableMapOf<MacAddress, MutableSet<MacAddress>>()
     private val caseAddressByPublicMac = mutableMapOf<MacAddress, MutableSet<MacAddress>>()
-    private val rejectedRandomMac = mutableSetOf<MacAddress>()
+    private val rejectedRandomMac = ConcurrentHashMap.newKeySet<MacAddress>()
 
     private var flushJob: Job? = null
 
@@ -177,13 +177,13 @@ class BLEManager(
         }
     }
 
-    fun updateIrkMap(irkMap: Map<MacAddress, ByteArray>) {
-        this.irkMap = irkMap
+    fun updateIrk(mac: MacAddress, irk: ByteArray) {
+        irkMap[mac] = irk
         rejectedRandomMac.clear()
     }
 
-    fun updateEncKeyMap(encKeyMap: Map<MacAddress, ByteArray>) {
-        this.encKeyMap = encKeyMap
+    fun updateEncKey(mac: MacAddress, key: ByteArray) {
+        encKeyMap[mac] = key
         rejectedRandomMac.clear()
     }
 
@@ -217,6 +217,8 @@ class BLEManager(
             return
         }
 
+        // Nearby devices rotate their addresses even while the service stays alive.
+        if (rejectedRandomMac.size >= 256) rejectedRandomMac.clear()
         rejectedRandomMac.add(macAddress)
     }
 
@@ -235,13 +237,11 @@ class BLEManager(
                 if (verifyRPA(bleMac.value, irk)) {
                     Log.i(TAG, "new RPA verified for device ${macAddress.toRedactedString()}")
                     deviceMac = macAddress
-                    rpasByPublicMac.getOrPut(macAddress) { mutableSetOf() }.add(bleMac)
+                    val addresses = rpasByPublicMac.getOrPut(macAddress) { mutableSetOf() }
+                    if (addresses.size >= 2) addresses.remove(addresses.first())
+                    addresses.add(bleMac)
                 }
             }
-        }
-
-        if (deviceMac == null) {
-            rejectedRandomMac.add(bleMac)
         }
 
         return devices[deviceMac]?.macAddress
@@ -425,7 +425,7 @@ class BLEManager(
             if (kind == 0x07 && length >= 17 && data[payloadStart] == 0x06.toByte()) {
                 val encrypted = data.copyOfRange(payloadStart + 1, payloadStart + 17)
 
-                for ((publicMac, key) in encKeyMap.toMap()) {
+                for ((publicMac, key) in encKeyMap) {
                     val plaintext = try {
                         @SuppressLint("GetInstance")
                         val cipher = Cipher.getInstance("AES/ECB/NoPadding")
