@@ -23,13 +23,17 @@ package me.kavishdevar.librepods.presentation.widgets
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
+import me.kavishdevar.librepods.database.widget.WidgetConfigEntity
 import me.kavishdevar.librepods.services.LibrePodsService
 import me.kavishdevar.librepods.services.ListeningModes
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -48,6 +52,21 @@ class NoiseControlWidget : AppWidgetProvider() {
     }
 
     companion object {
+        internal suspend fun observe(context: Context, configs: Flow<List<WidgetConfigEntity>>) {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, NoiseControlWidget::class.java)
+            combine(configs, LibrePodsService.listeningModes) { widgets, modes ->
+                widgets.associate { widget ->
+                    widget.appWidgetId to modes.find { it.address == widget.macAddress }
+                }
+            }.collect { widgets ->
+                if (widgets.isEmpty()) return@collect
+                for (id in manager.getAppWidgetIds(component)) {
+                    update(context, manager, id, widgets[id])
+                }
+            }
+        }
+
         internal fun update(context: Context, manager: AppWidgetManager, id: Int, modes: ListeningModes?) {
             val views = RemoteViews(context.packageName, R.layout.listening_mode_widget)
             fun button(view: Int, mode: Int) {

@@ -43,7 +43,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -283,19 +282,7 @@ class LibrePodsService: Service() {
         observeAppSettings()
 
         serviceCoroutineScope.launch {
-            val manager = AppWidgetManager.getInstance(this@LibrePodsService)
-            val component = ComponentName(this@LibrePodsService, NoiseControlWidget::class.java)
-            combine(listeningModes, widgetConfigRepository.widgetConfigs) { modes, configs ->
-                configs.associate { config ->
-                    config.appWidgetId to modes.find { it.address == config.macAddress }
-                }
-            }.collect { widgets ->
-                if (widgets.isNotEmpty()) {
-                    for (id in manager.getAppWidgetIds(component)) {
-                        NoiseControlWidget.update(this@LibrePodsService, manager, id, widgets[id])
-                    }
-                }
-            }
+            NoiseControlWidget.observe(this@LibrePodsService, widgetConfigRepository.widgetConfigs)
         }
 
         registerBluetoothReceivers()
@@ -641,6 +628,8 @@ class LibrePodsService: Service() {
             device.state.collect { state ->
                 val deviceSettings = device.settings.value
 
+                if (state.controlStates != previousState.controlStates) updateListeningModes()
+
                 if (state.aacpPackets != previousState.aacpPackets) {
                     if (!appDataRepository.state.value.hasConnectedToAACP) {
                         appDataRepository.updateState { it.copy(hasConnectedToAACP = true) }
@@ -649,8 +638,6 @@ class LibrePodsService: Service() {
                         appDataRepository.updateState { it.copy(firstSuccessfulConnectionTime = System.currentTimeMillis()) }
                     }
                 }
-
-                if (state.controlStates != previousState.controlStates) updateListeningModes()
 
                 when {
                     state.state != previousState.state -> {
