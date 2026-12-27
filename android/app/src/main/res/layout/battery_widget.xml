@@ -27,6 +27,7 @@
             android:visibility="gone"
             android:orientation="vertical">
             <FrameLayout
+                android:id="@+id/phone_battery_ring"
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:layout_margin="0dp"
@@ -61,6 +62,7 @@
                     android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    android:id="@+id/phone_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:src="@drawable/ic_smartphone"
@@ -91,6 +93,7 @@
             android:gravity="center"
             android:orientation="vertical">
             <FrameLayout
+                android:id="@+id/left_battery_ring"
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:layout_margin="0dp"
@@ -125,6 +128,7 @@
                     android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    android:id="@+id/left_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:src="@drawable/airpods_pro_left_notification"
@@ -155,6 +159,7 @@
             android:gravity="center"
             android:orientation="vertical">
             <FrameLayout
+                android:id="@+id/right_battery_ring"
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:layout_margin="0dp"
@@ -188,6 +193,7 @@
                     android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    android:id="@+id/right_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:importantForAccessibility="no"
@@ -218,6 +224,7 @@
             android:gravity="center"
             android:orientation="vertical">
             <FrameLayout
+                android:id="@+id/case_battery_ring"
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:layout_margin="0dp"
@@ -251,6 +258,7 @@
                     android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    android:id="@+id/case_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:importantForAccessibility="no"
