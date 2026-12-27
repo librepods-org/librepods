@@ -30,19 +30,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.delay
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
@@ -266,27 +265,35 @@ fun AccessibilitySettingsScreen(
                 )
             }
 
-            val toneVolumeValue = remember { mutableFloatStateOf(state.controlStates[ControlCommandIdentifier.CHIME_VOLUME]?.getOrNull(0)?.toFloat() ?: 75f) }
+            val reportedVolume = state.controlStates[ControlCommandIdentifier.CHIME_VOLUME]?.firstOrNull()?.toInt()
+            var pendingVolume by remember(viewModel) { mutableStateOf<Int?>(null) }
+            val toneVolumeValue = (pendingVolume ?: reportedVolume ?: 75).coerceIn(15, 100).toFloat()
 
-            LaunchedEffect(toneVolumeValue) {
-                snapshotFlow {
-                    toneVolumeValue.floatValue
+            fun sendPendingVolume() {
+                val volume = pendingVolume ?: return
+                pendingVolume = null
+                viewModel.setControlCommand(
+                    ControlCommandIdentifier.CHIME_VOLUME,
+                    byteArrayOf(volume.toByte(), 0x50)
+                )
+            }
+
+            LaunchedEffect(viewModel, pendingVolume) {
+                if (pendingVolume != null) {
+                    delay(100.milliseconds)
+                    sendPendingVolume()
                 }
-                    .debounce(100.milliseconds)
-                    .collect {
-                        viewModel.setControlCommand(
-                            ControlCommandIdentifier.CHIME_VOLUME,
-                            byteArrayOf(it.toInt().toByte(), 0x50)
-                        )
-                    }
+            }
+            DisposableEffect(viewModel) {
+                onDispose { sendPendingVolume() }
             }
 
             StyledSlider(
                 label = stringResource(R.string.tone_volume),
-                description = if (toneVolumeValue.floatValue > 80f) stringResource(R.string.tone_volume_above_recommended_description) else stringResource(R.string.tone_volume_description),
-                value = toneVolumeValue.floatValue,
+                description = if (toneVolumeValue > 80f) stringResource(R.string.tone_volume_above_recommended_description) else stringResource(R.string.tone_volume_description),
+                value = toneVolumeValue,
                 onValueChange = {
-                    toneVolumeValue.floatValue = it
+                    pendingVolume = it.toInt()
                 },
                 valueRange = 15f..100f,
                 snapPoints = listOf(80f),
