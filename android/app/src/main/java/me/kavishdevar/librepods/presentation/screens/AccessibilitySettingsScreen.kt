@@ -303,7 +303,7 @@ fun AccessibilitySettingsScreen(viewModel: AirPodsViewModel, navigateToPurchase:
             onValueChange = {
                 toneVolumeValue.floatValue = it
             },
-            valueRange = 0f..100f,
+            valueRange = 15f..100f,
             snapPoints = listOf(75f),
             startIcon = "\uDBC0\uDEA1",
             endIcon = "\uDBC0\uDEA9",
