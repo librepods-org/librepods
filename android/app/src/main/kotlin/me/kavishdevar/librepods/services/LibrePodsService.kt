@@ -268,7 +268,7 @@ class LibrePodsService: Service() {
                     TAG,
                     "Connecting to ${device.macAddress.toRedactedString()} (state state: $accessoryState) for $trigger"
                 )
-                device.connect()
+                serviceCoroutineScope.launch(Dispatchers.Main) { connectDevice(device) }
                 break
             }
         }
@@ -315,7 +315,7 @@ class LibrePodsService: Service() {
                 LibrePodsIntents.ACTION_CONNECT -> {
                     val macAddress = intent.getStringExtra(LibrePodsIntents.Extras.MAC_ADDRESS)?.let { MacAddress(it) }
                     val device = devices.value[macAddress]
-                    device?.connect()
+                    device?.let(::connectDevice)
                 }
                 LibrePodsIntents.ACTION_SET_ANC_MODE -> {
                     val appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
@@ -419,6 +419,7 @@ class LibrePodsService: Service() {
 
     private fun connectDevice(device: Device<*, *, *>) {
         val mac = device.macAddress
+        if (connecting[mac]?.isActive == true) return
         val closing = disconnecting[mac]
         connecting[mac] = serviceCoroutineScope.launch {
             closing?.join()
@@ -750,7 +751,7 @@ class LibrePodsService: Service() {
                                         batteries = state.battery,
                                         spec = AirPodsSpecs.getSpec(device.metadata.value.model),
                                         onConnect = {
-                                            device.connect()
+                                            connectDevice(device)
                                         },
                                         airPodsConnected = device.connectionState.value == ConnectionState.CONNECTED
                                     )
@@ -761,7 +762,7 @@ class LibrePodsService: Service() {
                                     batteries = state.battery,
                                     spec = AirPodsSpecs.getSpec(device.metadata.value.model),
                                     onConnect = {
-                                        device.connect()
+                                        connectDevice(device)
                                     },
                                     airPodsConnected = device.connectionState.value == ConnectionState.CONNECTED
                                 )

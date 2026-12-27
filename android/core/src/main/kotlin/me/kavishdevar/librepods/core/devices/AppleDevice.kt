@@ -158,11 +158,16 @@ class AppleDevice(
         }
 
         CoroutineScope(Dispatchers.IO).launch {
+            // StateFlow.update can run its transform again if another packet arrives.
+            val loudSound = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)
+            val transparency = readATTCharacteristic(ATTHandle.TRANSPARENCY)
+            val hearingAid = readATTCharacteristic(ATTHandle.HEARING_AID)
             _state.update {
+                if (!aacp.ownsSocket(socket)) return@update it
                 it.copy(
-                    loudSoundReductionEnabled = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)?.getOrNull(0)?.toInt() == 1,
-                    transparencyData = readATTCharacteristic(ATTHandle.TRANSPARENCY)?: byteArrayOf(),
-                    hearingAidData = readATTCharacteristic(ATTHandle.HEARING_AID)?: byteArrayOf()
+                    loudSoundReductionEnabled = loudSound?.getOrNull(0)?.toInt() == 1,
+                    transparencyData = transparency ?: byteArrayOf(),
+                    hearingAidData = hearingAid ?: byteArrayOf()
                 )
             }
         }
