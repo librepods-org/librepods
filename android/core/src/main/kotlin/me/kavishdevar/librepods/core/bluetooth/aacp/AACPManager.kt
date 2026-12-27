@@ -56,7 +56,6 @@ import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.devices.AppleDevice
-import me.kavishdevar.librepods.core.devices.BatterySource
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.core.utils.HeadTracking
@@ -251,31 +250,8 @@ class AACPManager(private val device: AppleDevice) {
                     device.settings.value.cacheDisconnectedComponentBattery
 
                 device.updateState { state ->
-                    val previous = state.battery.associateBy { it.component }
-
-                    val updates = batteryPacket.batteries.associate { battery ->
-                        val existing = previous[battery.component]
-
-                        battery.component to if (
-                            cacheDisconnectedComponentBattery &&
-                            battery.status == BatteryStatus.DISCONNECTED &&
-                            existing != null &&
-                            battery.source == BatterySource.AACP
-                        ) {
-                            battery.copy(level = existing.level)
-                        } else {
-                            battery
-                        }
-                    }
-
-                    val merged = if (cacheDisconnectedComponentBattery) {
-                        (state.battery.filterNot { it.component in updates } + updates.values).toSet()
-                    } else {
-                        updates.values.toSet()
-                    }
-
                     state.copy(
-                        battery = merged,
+                        battery = batteryPacket.mergeWith(state.battery, cacheDisconnectedComponentBattery),
                         aacpPackets = state.aacpPackets + batteryPacket
                     )
                 }
