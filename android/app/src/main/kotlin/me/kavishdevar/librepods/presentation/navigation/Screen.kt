@@ -80,6 +80,11 @@ sealed interface Screen: NavKey {
     data object Purchase: Screen
 
     @Serializable
+    data class MediaAssist(
+        override val macAddress: MacAddress
+    ): DeviceScreen
+
+    @Serializable
     data class Equalizer(
         override val macAddress: MacAddress
     ): DeviceScreen

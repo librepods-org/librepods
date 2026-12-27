@@ -153,6 +153,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    testImplementation(libs.junit)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.accompanist.permissions)
     implementation(libs.androidx.core.ktx)
