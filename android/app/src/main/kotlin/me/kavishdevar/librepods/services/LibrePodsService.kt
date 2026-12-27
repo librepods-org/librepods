@@ -245,6 +245,7 @@ class LibrePodsService: Service() {
         }
 
         for ((device, accessoryState) in candidates) {
+            if (recentlyReleased(device.macAddress)) continue
             val settings = device.settings.value
 
             val shouldConnect = when (trigger) {
@@ -1385,7 +1386,7 @@ class LibrePodsService: Service() {
     ) {
         val old = earPresenceOf(previousComponentState)
         val new = earPresenceOf(newComponentState)
-        if (old == new) return
+        if (old == new || recentlyReleased(device.macAddress)) return
 
         Log.d(TAG, "earPresence: $old -> $new")
 
