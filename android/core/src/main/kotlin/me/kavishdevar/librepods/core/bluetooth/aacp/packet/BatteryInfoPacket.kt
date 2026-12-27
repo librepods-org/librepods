@@ -28,9 +28,9 @@ data class BatteryInfoPacket(
         for (reading in batteries) {
             val old = known[reading.component]
             result[reading.component] = when {
-                // A disconnected case can report 0 or 0xff. Keep the time of the
-                // actual reading and don't invent an empty case without one.
-                cacheDisconnected && old != null && reading.status == BatteryStatus.DISCONNECTED ->
+                // A missing level can still carry a new status, e.g. 0xff while charging.
+                cacheDisconnected && old != null &&
+                    (reading.status == BatteryStatus.DISCONNECTED || reading.level !in 0..100) ->
                     old.copy(status = reading.status)
                 reading.status == BatteryStatus.DISCONNECTED && reading.level == 0 -> continue
                 reading.level !in 0..100 -> continue
