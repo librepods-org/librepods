@@ -31,6 +31,8 @@ import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.billing.BillingManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
+import me.kavishdevar.librepods.core.bluetooth.att.readHearingThresholds
+import me.kavishdevar.librepods.core.bluetooth.att.saveHearingThresholds
 import me.kavishdevar.librepods.core.data.StemAction
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
@@ -159,6 +161,12 @@ class AppleViewModel(
             device.writeATTCharacteristic(handle, value)
         }
     }
+
+    suspend fun readAudiogram(): List<Float>? =
+        if (uiState.value.vendorIdHook) device.readHearingThresholds() else null
+
+    suspend fun saveAudiogram(values: List<Float>): List<Float>? =
+        if (uiState.value.vendorIdHook) device.saveHearingThresholds(values) else null
 
     fun observeATTCharacteristic(handle: ATTHandle) {
             attObserveJob = device.observeATTCharacteristic(handle)

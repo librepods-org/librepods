@@ -343,4 +343,14 @@
     <string name="high_heart_rate">心率过高</string>
     <string name="hrm_alert_warning">此提醒目前不会考虑运动或体力活动的影响，仅供参考，不构成医疗建议。</string>
     <string name="heart_rate_alerts_disabled_warning">提醒已关闭，直到重新连接或重新开启心率监测为止。</string>
+    <string name="chart_write_verify">写入并校验</string>
+    <string name="chart_checking">正在校验…</string>
+    <string name="chart_verified">已回读，左右耳数据一致</string>
+    <string name="chart_invalid">请按听力图填写左右耳全部 8 个频率，输入范围为 −20 到 120 dB HL。</string>
+    <string name="chart_mismatch">耳机回读数据与输入不一致。请核对左右耳数据。</string>
+    <string name="chart_interrupted">校验中断，无法确认是否写入。请重连后核对耳机中的数据。</string>
+    <string name="chart_read_only">只读核对</string>
+    <string name="chart_read_value">耳机返回值 %1$s dB HL</string>
+    <string name="chart_compare_difference">标出的格子与耳机不同或未填。本次没有写入。</string>
+    <string name="chart_compare_failed">未能从耳机读取完整数据。请检查连接，本次没有写入。</string>
 </resources>

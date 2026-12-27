@@ -463,4 +463,14 @@
     <string name="show_close_button">Show close button</string>
     <string name="angular_velocity">Angular velocity</string>
     <string name="test_head_gestures">Test Head Gestures</string>
+    <string name="chart_write_verify">Write and verify</string>
+    <string name="chart_checking">Verifying…</string>
+    <string name="chart_verified">Verified both ears</string>
+    <string name="chart_invalid">Enter all 8 thresholds per ear from the audiogram. The input range is −20 to 120 dB HL.</string>
+    <string name="chart_mismatch">The values read from the AirPods differ from your entries. Check both ears.</string>
+    <string name="chart_interrupted">Verification interrupted. Reconnect and check the values stored on the AirPods.</string>
+    <string name="chart_read_only">Read and compare</string>
+    <string name="chart_read_value">Earbuds: %1$s dB HL</string>
+    <string name="chart_compare_difference">Highlighted fields differ or are empty. Nothing was written.</string>
+    <string name="chart_compare_failed">Unable to read a complete profile. Check the connection. Nothing was written.</string>
 </resources>
