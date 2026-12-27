@@ -35,11 +35,11 @@ class RecordingRepository(
 
     fun recordings(): List<Recording> =
         recordingsDir
-            .listFiles { f -> f.extension == "wav" }
+            .listFiles { f -> f.extension == "wav" && f.isFile }
             ?.sortedByDescending(File::lastModified)
-            ?.map {
+            ?.mapNotNull {
                 Recording(
-                    uuid = Uuid.parse(it.name.split("_")[0]),
+                    uuid = Uuid.parseOrNull(it.name.substringBefore('_')) ?: return@mapNotNull null,
                     file = it,
                     createdAt = Instant.fromEpochMilliseconds(it.lastModified())
                 )

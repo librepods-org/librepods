@@ -17,11 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.toMutableStateList
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import me.kavishdevar.librepods.BuildConfig
@@ -59,7 +62,9 @@ fun RecordingScreenRoute(
     RecordingScreen(
         uiState = uiState,
         navigateBack = navigateBack,
-        recordings = viewModel.recordings(),
+        recordings = remember(viewModel, uiState.state.recordingState.isRecording) {
+            if (uiState.state.recordingState.isRecording) emptyList() else viewModel.recordings()
+        },
         startRecording = viewModel::startRecording,
         stopRecording = viewModel::stopRecording,
     )
@@ -189,20 +194,19 @@ fun RecordingScreen(
 
                         Spacer(Modifier.height(24.dp))
 
-//                        todo: duration is wrong, don't do +30ms
-//                        Text(
-//                            text = buildString {
-//                                val total = state.microphoneState.durationMs
-//
-//                                append((total / 60000).toString().padStart(2, '0'))
-//                                append(':')
-//
-//                                append(((total / 1000) % 60).toString().padStart(2, '0'))
-//                            },
-//                            modifier = Modifier.fillMaxWidth(),
-//                            textAlign = TextAlign.Center,
-//                            style = MaterialTheme.typography.displaySmall
-//                        )
+                        Text(
+                            text = buildString {
+                                val total = state.microphoneState.durationMs
+
+                                append((total / 60000).toString().padStart(2, '0'))
+                                append(':')
+
+                                append(((total / 1000) % 60).toString().padStart(2, '0'))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.displaySmall
+                        )
                     }
                 } else {
                     val scrollState = rememberScrollState()
@@ -216,19 +220,31 @@ fun RecordingScreen(
                                         Instant.ofEpochMilli(it.createdAt.toEpochMilliseconds())
                                             .atZone(ZoneId.systemDefault())
                                     )
+                                    fun recordingUri() = FileProvider.getUriForFile(
+                                        context,
+                                        "${BuildConfig.APPLICATION_ID}.provider",
+                                        it.file
+                                    )
+
                                     styledListItem(
                                         contentText = text,
                                         supportingText = it.uuid.toString(),
                                         orientation = StyledListItemOrientation.Vertical,
+                                        trailingContent = {
+                                            TextButton(onClick = {
+                                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "audio/wav"
+                                                    putExtra(Intent.EXTRA_STREAM, recordingUri())
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(Intent.createChooser(intent, null))
+                                            }) {
+                                                Text(stringResource(R.string.share_recording))
+                                            }
+                                        },
                                         onClick = {
-                                            val uri = FileProvider.getUriForFile(
-                                                context,
-                                                "${BuildConfig.APPLICATION_ID}.provider",
-                                                it.file
-                                            )
-
                                             val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                setDataAndType(uri, "audio/wav")
+                                                setDataAndType(recordingUri(), "audio/wav")
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
 

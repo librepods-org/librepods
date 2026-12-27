@@ -291,6 +291,7 @@
     <string name="privacy_policy">Privacy Policy</string>
     <string name="i_agree">I agree</string>
     <string name="recorder">Recorder</string>
+    <string name="share_recording">Share</string>
     <string name="recordings">Recordings</string>
     <string name="recorder_description">Use AirPods high-quality microphone to record audio.</string>
     <string name="heart_rate">Heart Rate</string>
