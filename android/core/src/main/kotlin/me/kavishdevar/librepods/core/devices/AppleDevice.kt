@@ -324,12 +324,17 @@ class AppleDevice(
         gestureDetector.stopDetection()
     }
 
-    // TODO: multiple callbacks
-    fun detectHeadGestures(callback: (Boolean) -> Unit) {
-        if (state.value.headTrackingState != BuddyState.ACTIVE) startHeadTracking()
-        val started = gestureDetector.startDetection(headTracking.motionReport, callback)
-        if (!started) {
-            Log.w(TAG, "Failed to start gesture detection, probably because already running.")
+    // The head tracking screen can already be streaming when a call comes in.
+    fun detectHeadGestures(callback: (Boolean) -> Unit): (() -> Unit)? {
+        val job = gestureDetector.startDetection(headTracking.motionReport, callback) ?: return null
+        val startedTracking = state.value.headTrackingState == BuddyState.INACTIVE
+        if (startedTracking) startHeadTracking()
+
+        return {
+            if (job.isActive) {
+                if (startedTracking && connectionState.value == ConnectionState.CONNECTED) stopHeadTracking()
+                else gestureDetector.stopDetection()
+            }
         }
     }
 
