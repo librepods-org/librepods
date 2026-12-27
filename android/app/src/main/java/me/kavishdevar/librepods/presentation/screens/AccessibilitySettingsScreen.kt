@@ -39,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -282,18 +283,29 @@ fun AccessibilitySettingsScreen(viewModel: AirPodsViewModel, navigateToPurchase:
 
         val toneVolumeValue = remember { mutableFloatStateOf(state.controlStates[AACPManager.Companion.ControlCommandIdentifiers.CHIME_VOLUME]?.getOrNull(0)?.toFloat() ?: 75f) }
 
+        val sentToneVolume = remember { mutableFloatStateOf(toneVolumeValue.floatValue) }
+
+        fun sendToneVolume() {
+            if (toneVolumeValue.floatValue == sentToneVolume.floatValue) return
+            sentToneVolume.floatValue = toneVolumeValue.floatValue
+            viewModel.setControlCommandValue(
+                AACPManager.Companion.ControlCommandIdentifiers.CHIME_VOLUME,
+                byteArrayOf(toneVolumeValue.floatValue.toInt().toByte(), 0x50)
+            )
+        }
+
         LaunchedEffect(toneVolumeValue) {
             snapshotFlow {
                 toneVolumeValue.floatValue
             }
                 .drop(1)
                 .debounce(100.milliseconds)
-                .collect {
-                    viewModel.setControlCommandValue(
-                        AACPManager.Companion.ControlCommandIdentifiers.CHIME_VOLUME,
-                        byteArrayOf(it.toInt().toByte(), 0x50)
-                    )
-                }
+                .collect { sendToneVolume() }
+        }
+
+        // Leaving the screen cancels the debounce, so send the last change here.
+        DisposableEffect(viewModel) {
+            onDispose { sendToneVolume() }
         }
 
         StyledSlider(
