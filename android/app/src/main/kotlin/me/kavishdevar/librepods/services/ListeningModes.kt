@@ -6,6 +6,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifi
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.NoiseControlMode
@@ -27,17 +28,26 @@ internal data class ListeningModes(
     fun next(): Int = available[(available.indexOf(current) + 1) % available.size]
 }
 
+internal fun AppleState.showsOff(model: AirPodsModel): Boolean {
+    val capabilities = AirPodsSpecs.getSpec(model).baseCapabilities
+    if (BaseCapability.LISTENING_MODE !in capabilities) return false
+    // AirPods 4 (ANC) have Off without the separate Off Listening Mode switch.
+    val option = controlStates[ControlCommandIdentifier.ALLOW_OFF_OPTION]
+    if (option != null) return option.firstOrNull() == 1.toByte()
+    return BaseCapability.LOUD_SOUND_REDUCTION !in capabilities
+}
+
 internal fun AppleDevice.listeningModes(): ListeningModes? {
     if (connectionState.value != ConnectionState.CONNECTED) return null
     val info = metadata.value
     val capabilities = AirPodsSpecs.getSpec(info.model).baseCapabilities
     if (BaseCapability.LISTENING_MODE !in capabilities) return null
-    val controls = state.value.controlStates
+    val snapshot = state.value
     return ListeningModes(
         macAddress,
         info.name,
-        controls[ControlCommandIdentifier.LISTENING_MODE]?.firstOrNull()?.toInt(),
-        controls[ControlCommandIdentifier.ALLOW_OFF_OPTION]?.firstOrNull()?.toInt() == 1,
+        snapshot.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.firstOrNull()?.toInt(),
+        snapshot.showsOff(info.model),
         info.model != AirPodsModel.UNKNOWN && BaseCapability.ADAPTIVE_AUDIO in capabilities
     )
 }
