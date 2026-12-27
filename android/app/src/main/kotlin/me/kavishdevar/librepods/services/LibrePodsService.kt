@@ -814,31 +814,15 @@ class LibrePodsService: Service() {
                         )
 
                         when (state.conversationAwarenessState) {
-                            1 -> {
-                                MediaController.startSpeaking()
-                                MediaController.duckVolume(
-                                    deviceSettings.conversationAwarenessVolume.toInt()
-                                )
-                            }
+                            1, 3 -> MediaController.duckVolume(
+                                deviceSettings.conversationAwarenessVolume.toInt()
+                            )
 
-                            2 -> {
-                                // 1 and 2 both mean "started speaking"; only the first one records
-                                // the volume to come back to, so a sequence starting at 2 still restores
-                                MediaController.startSpeaking()
-                                MediaController.duckVolume(
-                                    deviceSettings.conversationAwarenessReducedVolume.toInt()
-                                )
-                            }
+                            2 -> MediaController.duckVolume(
+                                deviceSettings.conversationAwarenessReducedVolume.toInt()
+                            )
 
-                            3 -> {
-                                MediaController.duckVolume(
-                                    deviceSettings.conversationAwarenessVolume.toInt()
-                                )
-                            }
-
-                            6, 7, 8, 9 -> {
-                                MediaController.stopSpeaking()
-                            }
+                            6, 7, 8, 9 -> MediaController.stopSpeaking()
                         }
                     }
 
