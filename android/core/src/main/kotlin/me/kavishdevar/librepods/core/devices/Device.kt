@@ -318,26 +318,19 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
                 ) {
                     if (profile != BluetoothProfile.A2DP) return
 
-                    val a2dp = proxy as BluetoothA2dp
-
                     try {
-                        val connectMethod = proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
+                        if (proxy.getConnectionState(bluetoothDevice) != BluetoothProfile.STATE_CONNECTED) return
                         val disconnectMethod = proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java)
-
-                        disconnectMethod.invoke(proxy, bluetoothDevice)
+                        if (disconnectMethod.invoke(proxy, bluetoothDevice) != true) return
 
                         CoroutineScope(Dispatchers.IO).launch {
                             delay(500.milliseconds)
-
-                            connectMethod.invoke(proxy, bluetoothDevice)
-
-                            bluetoothAdapter.closeProfileProxy(
-                                BluetoothProfile.A2DP,
-                                a2dp
-                            )
+                            if (connectionState.value == ConnectionState.CONNECTED) connectA2dp()
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to reconnect A2DP", e)
+                    } finally {
+                        bluetoothAdapter.closeProfileProxy(profile, proxy)
                     }
                 }
 
