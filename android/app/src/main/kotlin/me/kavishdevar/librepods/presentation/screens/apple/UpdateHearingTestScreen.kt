@@ -18,10 +18,7 @@
 
 package me.kavishdevar.librepods.presentation.screens.apple
 
-import android.util.Log
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -37,241 +33,157 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.R
-import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
-import me.kavishdevar.librepods.core.bluetooth.att.types.HearingAidSettings
-import me.kavishdevar.librepods.core.bluetooth.att.types.parseHearingAidSettingsResponse
-import me.kavishdevar.librepods.core.bluetooth.att.types.sendHearingAidSettings
+import me.kavishdevar.librepods.core.bluetooth.att.Audiogram
 import me.kavishdevar.librepods.data.app.Design
 import me.kavishdevar.librepods.data.app.DesignSystem
+import me.kavishdevar.librepods.presentation.components.primitives.StyledButton
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
-import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
-import kotlin.time.Duration.Companion.milliseconds
-
-private const val TAG = "UpdateHearingTestScreen"
 
 @Composable
 fun UpdateHearingTestRoute(
     viewModel: AppleViewModel,
     navigateBack: (() -> Unit)?
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-
-    UpdateHearingTestScreen(
-        uiState = uiState,
-        navigateBack = navigateBack,
-        setATTCharacteristicValue = viewModel::writeATTCharacteristic
-    )
+    key(viewModel) {
+        UpdateHearingTestScreen(navigateBack, viewModel::readAudiogram, viewModel::saveAudiogram)
+    }
 }
 
-@Composable
-fun UpdateHearingTestScreen(
-    uiState: AppleUiState,
-    navigateBack: (() -> Unit)?,
-    setATTCharacteristicValue: (ATTHandle, ByteArray) -> Unit
-) {
-    val state = uiState.state
+private fun Float.displayValue() = if (this == toInt().toFloat()) toInt().toString() else toString()
 
-    val verticalScrollState = rememberScrollState()
+@Composable
+private fun UpdateHearingTestScreen(
+    navigateBack: (() -> Unit)?,
+    read: suspend () -> List<Float>?,
+    save: suspend (List<Float>) -> List<Float>?
+) {
+    // Keep partial input local to this screen. Device events must not submit or replace it.
+    var fields by remember { mutableStateOf(List(16) { "" }) }
+    var readback by remember { mutableStateOf<List<Float>?>(null) }
+    var message by remember { mutableStateOf<Int?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val values = fields.map(Audiogram::parse)
+    val ears = listOf(stringResource(R.string.left), stringResource(R.string.right))
+
+    fun submit(write: Boolean) {
+        if (busy || (write && null in values)) return
+        busy = true
+        readback = null
+        message = null
+        scope.launch {
+            try {
+                val actual = if (write) save(values.requireNoNulls()) else read()
+                if (actual == null) {
+                    message = if (write) R.string.chart_interrupted else R.string.chart_compare_failed
+                    return@launch
+                }
+                readback = actual
+                if (!write && fields.all { it.isBlank() }) {
+                    fields = actual.map { it.displayValue() }
+                    return@launch
+                }
+                message = when {
+                    actual == values -> R.string.chart_verified
+                    write -> R.string.chart_mismatch
+                    else -> R.string.chart_compare_difference
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     StyledScaffold(
         title = stringResource(R.string.update_hearing_test),
         navigateBack = navigateBack
     ) { topPadding, bottomPadding ->
         Column(
-            modifier = Modifier
-                .verticalScroll(verticalScrollState)
-                .padding(horizontal = 16.dp),
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(topPadding))
-
+            Spacer(Modifier.height(topPadding))
             Text(
                 text = stringResource(R.string.hearing_test_value_instruction),
                 style = MaterialTheme.typography.labelMedium,
-                textAlign = TextAlign.Center,
+                textAlign = TextAlign.Center
             )
-            val tone = rememberSaveable { mutableFloatStateOf(0.5f) }
-            val ambientNoiseReduction = rememberSaveable { mutableFloatStateOf(0.0f) }
-            val ownVoiceAmplification = rememberSaveable { mutableFloatStateOf(0.5f) }
-            val leftAmplification = rememberSaveable { mutableFloatStateOf(0.5f) }
-            val rightAmplification = rememberSaveable { mutableFloatStateOf(0.5f) }
-            val conversationBoostEnabled = rememberSaveable { mutableStateOf(false) }
-            val leftEQ = rememberSaveable(
-                saver = Saver(
-                    save = { it.value.toList() },
-                    restore = { mutableStateOf(it.toFloatArray()) }
-                )
-            ) {
-                mutableStateOf(FloatArray(8))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.width(60.dp))
+                for (ear in ears) Text(ear, Modifier.weight(1f), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelMediumEmphasized)
             }
-            val rightEQ = rememberSaveable(
-                saver = Saver(
-                    save = { it.value.toList() },
-                    restore = { mutableStateOf(it.toFloatArray()) }
-                )
-            ) {
-                mutableStateOf(FloatArray(8))
-            }
-
-            val initialized = rememberSaveable { mutableStateOf(false) }
-
-            val hearingAidSettings = remember {
-                mutableStateOf(
-                    HearingAidSettings(
-                        leftEQ = leftEQ.value,
-                        rightEQ = rightEQ.value,
-                        leftAmplification = leftAmplification.floatValue,
-                        rightAmplification = rightAmplification.floatValue,
-                        leftTone = tone.floatValue,
-                        rightTone = tone.floatValue,
-                        leftConversationBoost = conversationBoostEnabled.value,
-                        rightConversationBoost = conversationBoostEnabled.value,
-                        leftAmbientNoiseReduction = ambientNoiseReduction.floatValue,
-                        rightAmbientNoiseReduction = ambientNoiseReduction.floatValue,
-                        netAmplification = leftAmplification.floatValue + rightAmplification.floatValue / 2,
-                        balance = 0.5f + (rightAmplification.floatValue - leftAmplification.floatValue) / 2,
-                        ownVoiceAmplification = ownVoiceAmplification.floatValue
-                    )
-                )
-            }
-
-            LaunchedEffect(state.hearingAidData) {
-                val parsed = parseHearingAidSettingsResponse(state.hearingAidData)
-                if (parsed != null) {
-                    leftEQ.value = parsed.leftEQ.copyOf()
-                    rightEQ.value = parsed.rightEQ.copyOf()
-                    conversationBoostEnabled.value = parsed.leftConversationBoost
-                    tone.floatValue = parsed.leftTone
-                    ambientNoiseReduction.floatValue = parsed.leftAmbientNoiseReduction
-                    ownVoiceAmplification.floatValue = parsed.ownVoiceAmplification
-                    leftAmplification.floatValue = parsed.leftAmplification
-                    rightAmplification.floatValue = parsed.rightAmplification
-                    initialized.value = true
-                    Log.d(TAG, "Updated hearing aid settings from notification")
-                } else {
-                    Log.w(TAG, "Failed to parse hearing aid settings from notification")
-                }
-            }
-
-            LaunchedEffect(Unit) {
-                snapshotFlow {
-                    if (!initialized.value) return@snapshotFlow null
-
-                    HearingAidSettings(
-                        leftEQ = leftEQ.value,
-                        rightEQ = rightEQ.value,
-                        leftAmplification = leftAmplification.floatValue,
-                        rightAmplification = rightAmplification.floatValue,
-                        leftTone = tone.floatValue,
-                        rightTone = tone.floatValue,
-                        leftConversationBoost = conversationBoostEnabled.value,
-                        rightConversationBoost = conversationBoostEnabled.value,
-                        leftAmbientNoiseReduction = ambientNoiseReduction.floatValue,
-                        rightAmbientNoiseReduction = ambientNoiseReduction.floatValue,
-                        netAmplification = leftAmplification.floatValue + rightAmplification.floatValue / 2f,
-                        balance = 0.5f + (rightAmplification.floatValue - leftAmplification.floatValue) / 2f,
-                        ownVoiceAmplification = ownVoiceAmplification.floatValue
-                    )
-                }
-                    .filterNotNull()
-                    .debounce(300.milliseconds)
-                    .collect { settings ->
-                        hearingAidSettings.value = settings
-                        Log.d(TAG, "Updated settings: $settings")
-                        sendHearingAidSettings(state.hearingAidData, settings, setATTCharacteristicValue)
+            val frequencies = listOf("250Hz", "500Hz", "1kHz", "2kHz", "3kHz", "4kHz", "6kHz", "8kHz")
+            frequencies.forEachIndexed { band, frequency ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(frequency, Modifier.width(60.dp).align(Alignment.CenterVertically),
+                        textAlign = TextAlign.End, style = MaterialTheme.typography.labelSmall)
+                    ears.forEachIndexed { side, ear ->
+                        val slot = band + side * 8
+                        val different = readback?.get(slot)?.takeIf { it != values[slot] }
+                        Column(Modifier.weight(1f)) {
+                            OutlinedTextField(
+                                value = fields[slot],
+                                onValueChange = { text ->
+                                    fields = fields.toMutableList().apply { set(slot, text) }
+                                    message = null
+                                    readback = null
+                                },
+                                singleLine = true,
+                                enabled = !busy,
+                                isError = different != null || (fields[slot].isNotBlank() && values[slot] == null),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                textStyle = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.fillMaxWidth().semantics {
+                                    contentDescription = "$ear $frequency"
+                                }
+                            )
+                            if (different != null) Text(
+                                stringResource(R.string.chart_read_value, different.displayValue()),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
-            }
-
-            val frequencies =
-                listOf("250Hz", "500Hz", "1kHz", "2kHz", "3kHz", "4kHz", "6kHz", "8kHz")
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Spacer(modifier = Modifier.width(60.dp))
-                Text(
-                    text = stringResource(R.string.left),
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelMediumEmphasized
-                )
-                Text(
-                    text = stringResource(R.string.right),
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelMediumEmphasized
-                )
-            }
-
-            frequencies.forEachIndexed { index, freq ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = freq,
-                        modifier = Modifier
-                            .width(60.dp)
-                            .align(Alignment.CenterVertically),
-                        textAlign = TextAlign.End,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    OutlinedTextField(
-                        value = leftEQ.value[index].toString(),
-                        onValueChange = { newValue ->
-                            val parsed = newValue.toFloatOrNull()
-                            if (parsed != null) {
-                                val newArray = leftEQ.value.copyOf()
-                                newArray[index] = parsed
-                                leftEQ.value = newArray
-                                Log.d(TAG, "Left EQ updated at index $index to $parsed")
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        textStyle = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = rightEQ.value[index].toString(),
-                        onValueChange = { newValue ->
-                            val parsed = newValue.toFloatOrNull()
-                            if (parsed != null) {
-                                val newArray = rightEQ.value.copyOf()
-                                newArray[index] = parsed
-                                rightEQ.value = newArray
-                                Log.d(TAG, "Right EQ updated at index $index to $parsed")
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        textStyle = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
-            Spacer(modifier = Modifier.height(bottomPadding))
+            if (fields.indices.any { fields[it].isNotBlank() && values[it] == null })
+                Text(stringResource(R.string.chart_invalid), color = MaterialTheme.colorScheme.error)
+            StyledButton(onClick = { submit(false) }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                Text(stringResource(R.string.chart_read_only))
+            }
+            StyledButton(onClick = { submit(true) }, modifier = Modifier.fillMaxWidth(),
+                enabled = !busy && null !in values) {
+                Text(stringResource(R.string.chart_write_verify))
+            }
+            val result = if (busy) R.string.chart_checking else message
+            if (result != null) Text(
+                stringResource(result),
+                color = if (busy || result == R.string.chart_verified) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(bottomPadding))
         }
     }
 }
@@ -284,11 +196,7 @@ fun UpdateHearingTestScreenPreviewApple() {
             system = DesignSystem.Apple
         )
     ) {
-        UpdateHearingTestScreen(
-            uiState = AppleUiState(),
-            navigateBack = null,
-            setATTCharacteristicValue = { _, _ -> }
-        )
+        UpdateHearingTestScreen(navigateBack = null, read = { null }, save = { null })
     }
 }
 
@@ -300,11 +208,6 @@ fun UpdateHearingTestScreenPreviewMaterial() {
             system = DesignSystem.Material
         )
     ) {
-        UpdateHearingTestScreen(
-            uiState = AppleUiState(),
-            navigateBack = null,
-            setATTCharacteristicValue = { _, _ -> }
-        )
+        UpdateHearingTestScreen(navigateBack = null, read = { null }, save = { null })
     }
 }
-
