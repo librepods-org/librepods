@@ -95,23 +95,45 @@ class BLEManager(
         }
     }
 
-    private val scanCallback = object : ScanCallback() {
+    @Volatile private var scanCallback: ScanCallback? = null
+
+    private inner class Callback(private val canRetry: Boolean) : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            processScanResult(result)
+            if (scanCallback === this) processScanResult(result)
         }
 
         override fun onBatchScanResults(results: List<ScanResult?>?) {
-            results?.filterNotNull()?.forEach { processScanResult(it) }
+            results?.forEach { if (it != null && scanCallback === this) processScanResult(it) }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            synchronized(this@BLEManager) {
+                if (scanCallback !== this) return
+                Log.w(TAG, "BLE scan failed: $errorCode")
+                scanCallback = null
+                flushJob?.cancel()
+                if (canRetry && errorCode != SCAN_FAILED_FEATURE_UNSUPPORTED) retryScan()
+            }
         }
     }
 
     @Synchronized
     fun start() {
         if (connectionTimeoutJob?.isActive != true) startTimeoutChecker()
-        if (flushJob?.isActive != true && retryJob?.isActive != true) startScan()
+        if (scanCallback == null && retryJob?.isActive != true) startScan()
     }
 
-    private fun startScan() {
+    private fun retryScan() {
+        // Allow one retry after the scanner throttle window, even if the failure is asynchronous.
+        retryJob = scope.launch {
+            delay(30.seconds)
+            synchronized(this@BLEManager) {
+                if (isActive) startScan(canRetry = false)
+            }
+        }
+    }
+
+    private fun startScan(canRetry: Boolean = true) {
         val bleScanner = bluetoothAdapter?.bluetoothLeScanner
         if (bleScanner == null) {
             Log.w(TAG, "error starting BLE scanner: not available")
@@ -123,7 +145,7 @@ class BLEManager(
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            .setReportDelay(reportDelay)
+            .setReportDelay(reportDelay.coerceAtLeast(0))
             .build()
 
         val budsFilter = ScanFilter.Builder()
@@ -142,28 +164,29 @@ class BLEManager(
             )
             .build()
 
+        val callback = Callback(canRetry)
+        scanCallback = callback
         try {
-            bleScanner.startScan(listOf(budsFilter, chargingCaseFilter), scanSettings, scanCallback)
+            bleScanner.startScan(listOf(budsFilter, chargingCaseFilter), scanSettings, callback)
             Log.i(TAG, "started BLE scan: mode=${scanMode}, delay=${reportDelay}")
         } catch (e: Exception) {
-            if (e.message?.contains("too frequently") == true) {
-                retryJob = scope.launch {
-                    delay(5.seconds)
-                    synchronized(this@BLEManager) {
-                        if (isActive) startScan()
-                    }
-                }
+            if (scanCallback !== callback) return
+            scanCallback = null
+            if (canRetry && e.message?.contains("too frequently") == true) {
+                retryScan()
             } else {
                 Log.e(TAG, "error starting BLE scan", e)
             }
             return
         }
 
+        if (reportDelay <= 0 || scanCallback !== callback) return
+        val interval = reportDelay.milliseconds
         flushJob = scope.launch {
             while (isActive) {
-                delay(reportDelay.milliseconds)
+                delay(interval)
                 try {
-                    bleScanner.flushPendingScanResults(scanCallback)
+                    bleScanner.flushPendingScanResults(callback)
                 } catch (e: Exception) {
                     Log.e(TAG, "error flushing pending scan results", e)
                 }
@@ -180,9 +203,11 @@ class BLEManager(
     private fun stopScan() {
         retryJob?.cancel()
         flushJob?.cancel()
+        val callback = scanCallback ?: return
+        scanCallback = null
         val bleScanner = bluetoothAdapter?.bluetoothLeScanner ?: return
         try {
-            bleScanner.stopScan(scanCallback)
+            bleScanner.stopScan(callback)
             Log.i(TAG, "stopped BLE scan")
         } catch (e: Exception) {
             Log.e(TAG, "error stopping BLE scan", e)
