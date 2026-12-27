@@ -178,6 +178,7 @@ class AppleViewModel(
     fun renameDevice(newName: String) = device.renameDevice(newName)
 
 
+    val headTracking get() = device.headTracking
     fun startHeadTracking() = device.startHeadTracking()
     fun stopHeadTracking() = device.stopHeadTracking()
 

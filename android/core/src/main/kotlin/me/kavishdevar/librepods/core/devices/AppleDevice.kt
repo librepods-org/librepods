@@ -119,6 +119,7 @@ class AppleDevice(
 
     val aacp = AACPManager(this)
     val att = ATTManager(this)
+    val headTracking by lazy { HeadTracking() }
 
 
     // ik, probably wrong place. TODO
@@ -326,7 +327,7 @@ class AppleDevice(
     // TODO: multiple callbacks
     fun detectHeadGestures(callback: (Boolean) -> Unit) {
         if (state.value.headTrackingState != BuddyState.ACTIVE) startHeadTracking()
-        val started = gestureDetector.startDetection(HeadTracking.motionReport, callback)
+        val started = gestureDetector.startDetection(headTracking.motionReport, callback)
         if (!started) {
             Log.w(TAG, "Failed to start gesture detection, probably because already running.")
         }

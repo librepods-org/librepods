@@ -25,14 +25,18 @@ import me.kavishdevar.librepods.core.data.apple.AppleMotionReport
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
-object HeadTracking {
-    private const val TAG = "AppleMotionReport"
-    private const val SERVICE_HEADER_SIZE = 9
-    private const val LEGACY_VERSION = 3
-    private const val LEGACY_REPORT_SIZE = 49
-    private const val COMPACT_REPORT_SIZE = 47
-    private const val DROP_FLAG = 0x0080
-    private const val GYRO_BIAS_FLAG = 0x0200
+class HeadTracking {
+    private companion object {
+        const val TAG = "AppleMotionReport"
+        const val SERVICE_HEADER_SIZE = 9
+        const val LEGACY_VERSION = 3
+        const val LEGACY_REPORT_SIZE = 49
+        const val COMPACT_REPORT_SIZE = 47
+        const val DROP_FLAG = 0x0080
+        const val GYRO_BIAS_FLAG = 0x0200
+    }
+
+    val posture = PostureTracker()
 
     private val _motionReport = MutableStateFlow<AppleMotionReport?>(null)
     val motionReport = _motionReport.asStateFlow()
@@ -158,7 +162,7 @@ object HeadTracking {
             _headQuaternion.value = floatArrayOf(hx, hy, hz, sw)
         }
 
-        PostureTracker.evaluatePosture(parsed)
+        posture.evaluatePosture(parsed)
 
         return true
     }
