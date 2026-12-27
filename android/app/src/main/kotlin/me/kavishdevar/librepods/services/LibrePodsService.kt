@@ -430,6 +430,8 @@ class LibrePodsService: Service() {
     private fun onDeviceDisconnected(mac: MacAddress) {
         Log.i(TAG, "Device disconnected: $mac")
         val device = devices.value[mac]?: return
+        pendingResume.remove(mac)?.cancel()
+        MediaController.forgetPause(mac)
         releaseJobs.remove(mac)?.cancel()
         releasedForEarDetection.remove(mac)
         connecting.remove(mac)?.cancel()
@@ -466,7 +468,8 @@ class LibrePodsService: Service() {
 
     private val audioReleases by lazy { getSharedPreferences("audio_releases", MODE_PRIVATE) }
     private val releasedForEarDetection = ConcurrentHashMap.newKeySet<MacAddress>()
-    private val releaseJobs = mutableMapOf<MacAddress, Job>()
+    private val pendingResume = ConcurrentHashMap<MacAddress, CompletableDeferred<Unit>>()
+    private val releaseJobs = ConcurrentHashMap<MacAddress, Job>()
 
     // A service restart looks like a fresh discovery. Bound the hold if we missed the lid closing.
     private fun recentlyReleased(mac: MacAddress): Boolean {
@@ -479,6 +482,7 @@ class LibrePodsService: Service() {
         val device = devices.value[mac] as? AppleDevice ?: return
         val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
         if (state == BluetoothProfile.STATE_CONNECTED) {
+            if (intent.action == BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED) pendingResume[mac]?.complete(Unit)
             releasedForEarDetection.remove(mac)
             audioReleases.edit().remove(mac.value).apply()
         }
@@ -487,6 +491,10 @@ class LibrePodsService: Service() {
             device.connectionState.value != ConnectionState.CONNECTED) return
         if (intent.getIntExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, -1) == BluetoothProfile.STATE_CONNECTING) return
 
+        if (intent.action == BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED) {
+            pendingResume.remove(mac)?.cancel()
+            MediaController.forgetPause(mac)
+        }
         releaseJobs[mac] = serviceCoroutineScope.launch(Dispatchers.Main) {
             delay(3_000)
             val disconnected = profileDisconnected(device, otherProfile)
@@ -718,6 +726,10 @@ class LibrePodsService: Service() {
                 }
 
                 if (previousState.caseLidOpen && !state.caseLidOpen) {
+                    // BLE also reports a closed lid when the last charging bud is removed.
+                    if (state.componentState.count { it.status == ComponentStatus.IN_CASE } == 2) {
+                        MediaController.forgetPause(device.macAddress)
+                    }
                     audioReleases.edit().remove(device.macAddress.value).apply()
                 }
 
@@ -1387,7 +1399,11 @@ class LibrePodsService: Service() {
     ) {
         val old = earPresenceOf(previousComponentState)
         val new = earPresenceOf(newComponentState)
-        if (old == new || recentlyReleased(device.macAddress)) return
+        val mac = device.macAddress
+        if (old == new || recentlyReleased(mac) || releaseJobs[mac]?.isActive == true) return
+        val session = mac to device.connectionNumber.value
+        // BLE also reports ear changes while another host owns the audio.
+        if (device.connectionState.value != ConnectionState.CONNECTED) return
 
         Log.d(TAG, "earPresence: $old -> $new")
 
@@ -1414,25 +1430,41 @@ class LibrePodsService: Service() {
                 )
                 releasedForEarDetection.remove(device.macAddress)
                 device.enableAudio()
-                device.connectA2dp()
+                val ready = CompletableDeferred<Unit>()
+                pendingResume.put(mac, ready)?.cancel()
+                device.connectA2dp { ready.complete(Unit) }
                 justEnabledA2dp = true
 
-                device.waitForA2dpConnection(this) {
-                    MediaController.sendPlay()
-                    MediaController.iPausedTheMedia = false
+                serviceCoroutineScope.launch {
+                    try {
+                        val routed = withTimeoutOrNull(10_000) {
+                            ready.await()
+                            // Android can report A2DP before media leaves the phone speaker.
+                            while (pendingResume[mac] === ready && !MediaController.isMediaRoutedTo(mac)) delay(50)
+                        }
+                        if (routed == null) {
+                            if (pendingResume.remove(mac, ready)) MediaController.forgetPause(mac)
+                            return@launch
+                        }
+                        synchronized(MediaController) {
+                            if (pendingResume[mac] !== ready || recentlyReleased(mac) ||
+                                device.connectionState.value != ConnectionState.CONNECTED ||
+                                session.second != device.connectionNumber.value) return@launch
+                            MediaController.sendPlay(source = session)
+                        }
+                    } finally {
+                        pendingResume.remove(mac, ready)
+                    }
                 }
 
                 if (MediaController.getMusicActive()) {
                     MediaController.userPlayedTheMedia = true
                 }
-                if (new == EarPresence.PARTIAL) {
-                    MediaController.sendPlay()
-                    MediaController.iPausedTheMedia = false
-                }
             }
 
             new == EarPresence.NONE -> {
-                MediaController.sendPause(force = true)
+                pendingResume.remove(mac)?.cancel()
+                MediaController.sendPause(force = true, source = session)
                 if (disconnectWhenNotWearing) {
                     Log.d(
                         TAG,
@@ -1449,9 +1481,8 @@ class LibrePodsService: Service() {
             new == EarPresence.FULL -> {
                 Log.d("AirPodsParser", "User put in all components.")
                 MediaController.userPlayedTheMedia = false
-                if (!justEnabledA2dp) {
-                    MediaController.sendPlay()
-                    MediaController.iPausedTheMedia = false
+                if (!justEnabledA2dp && device.macAddress !in pendingResume.keys) {
+                    MediaController.sendPlay(source = session)
                 }
             }
 
@@ -1459,7 +1490,8 @@ class LibrePodsService: Service() {
                 Log.d("AirPodsParser", "User took one out.")
                 MediaController.userPlayedTheMedia = false
                 if (new == EarPresence.PARTIAL) {
-                    MediaController.sendPause()
+                    pendingResume.remove(mac)?.cancel()
+                    MediaController.sendPause(force = true, source = session)
                 }
             }
         }
