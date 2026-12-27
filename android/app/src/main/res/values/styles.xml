@@ -1,6 +1,25 @@
 <resources>
 
+  <style name="Widget.LibrePods.AppWidget.BatteryLabel" parent="">
+    <item name="android:layout_width">match_parent</item>
+    <item name="android:layout_height">18dp</item>
+    <item name="android:textColor">@color/white</item>
+    <item name="android:fontFamily">@font/inter</item>
+    <item name="android:textFontWeight">500</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:includeFontPadding">false</item>
+    <item name="android:gravity">center</item>
+    <item name="android:autoSizeTextType">uniform</item>
+    <item name="android:autoSizeMinTextSize">12dp</item>
+    <item name="android:autoSizeMaxTextSize">17sp</item>
+  </style>
+
   <style name="Widget.LibrePods.AppWidget.Container" parent="android:Widget"></style>
 
   <style name="Widget.LibrePods.AppWidget.InnerView" parent="android:Widget"></style>
+
+  <!-- The launcher inflates framework ImageViews for RemoteViews. -->
+  <style name="Widget.LibrePods.AppWidget.Icon" parent="">
+    <item name="android:tint">@color/white</item>
+  </style>
 </resources>

@@ -52,6 +52,7 @@
                     android:progress="0"
                     android:progressDrawable="@drawable/circular_progress_bar" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/phone_charging_icon"
                     android:layout_width="12dp"
                     android:layout_height="12dp"
@@ -59,29 +60,20 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_power"
                     android:visibility="gone"
-                    android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/phone_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:src="@drawable/ic_smartphone"
-                    android:tint="@color/white"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"
                     tools:ignore="HardcodedText" />
             </FrameLayout>
             <TextView
+                style="@style/Widget.LibrePods.AppWidget.BatteryLabel"
                 android:id="@+id/phone_battery_widget"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textSize="14sp"
-                android:textColor="@color/white"
-                android:fontFamily="@font/inter"
-                android:gravity="center"
-                android:textFontWeight="500"
-                android:maxLines="1"
-                android:includeFontPadding="false"
                 android:text="—"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
@@ -118,6 +110,7 @@
                     android:progress="0"
                     android:progressDrawable="@drawable/circular_progress_bar" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/left_charging_icon"
                     android:layout_width="12dp"
                     android:layout_height="12dp"
@@ -125,29 +118,20 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_power"
                     android:visibility="gone"
-                    android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/left_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:src="@drawable/airpods_pro_left_notification"
-                    android:tint="@color/white"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"
                     tools:ignore="HardcodedText" />
             </FrameLayout>
             <TextView
+                style="@style/Widget.LibrePods.AppWidget.BatteryLabel"
                 android:id="@+id/left_battery_widget"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textSize="14sp"
-                android:textColor="@color/white"
-                android:fontFamily="@font/inter"
-                android:gravity="center"
-                android:textFontWeight="500"
-                android:maxLines="1"
-                android:includeFontPadding="false"
                 android:text="—"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
@@ -183,6 +167,7 @@
                     android:max="100"
                     android:progressDrawable="@drawable/circular_progress_bar" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/right_charging_icon"
                     android:layout_width="12dp"
                     android:layout_height="12dp"
@@ -190,29 +175,20 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_power"
                     android:visibility="gone"
-                    android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/right_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/airpods_pro_right_notification"
-                    android:tint="@color/white"
                     android:layout_gravity="center"
                     tools:ignore="HardcodedText" />
             </FrameLayout>
             <TextView
+                style="@style/Widget.LibrePods.AppWidget.BatteryLabel"
                 android:id="@+id/right_battery_widget"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textSize="14sp"
-                android:textFontWeight="500"
-                android:maxLines="1"
-                android:includeFontPadding="false"
-                android:textColor="@color/white"
-                android:fontFamily="@font/inter"
-                android:gravity="center"
                 android:text="—"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
@@ -248,6 +224,7 @@
                     android:max="100"
                     android:progressDrawable="@drawable/circular_progress_bar" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/case_charging_icon"
                     android:layout_width="12dp"
                     android:layout_height="12dp"
@@ -255,29 +232,20 @@
                     android:layout_gravity="top|end"
                     android:src="@drawable/ic_power"
                     android:visibility="gone"
-                    android:tint="@color/white"
                     tools:ignore="HardcodedText" />
                 <ImageView
+                    style="@style/Widget.LibrePods.AppWidget.Icon"
                     android:id="@+id/case_battery_icon"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/airpods_pro_case_notification"
-                    android:tint="@color/white"
                     android:layout_gravity="center"
                     tools:ignore="HardcodedText" />
             </FrameLayout>
             <TextView
+                style="@style/Widget.LibrePods.AppWidget.BatteryLabel"
                 android:id="@+id/case_battery_widget"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textSize="14sp"
-                android:textColor="@color/white"
-                android:gravity="center"
-                android:fontFamily="@font/inter"
-                android:textFontWeight="500"
-                android:maxLines="1"
-                android:includeFontPadding="false"
                 android:text="—"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
