@@ -43,7 +43,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -267,7 +266,7 @@ class LibrePodsService: Service() {
     override fun onCreate() {
         super.onCreate()
         serviceCoroutineScope.launch {
-            BatteryWidget.refresh.onStart { emit(Unit) }.collect { updateWidgets() }
+            BatteryWidget.refresh.collect { updateWidgets() }
         }
 
         observeAppSettings()
@@ -575,8 +574,8 @@ class LibrePodsService: Service() {
         serviceCoroutineScope.launch {
             var previousConnectionState = ConnectionState.DISCONNECTED
             device.connectionState.collect { state ->
-                if (previousConnectionState != state && (devices.value.size > 1 || state == ConnectionState.CONNECTED)) updateWidgets()
                 if (proximityCardWindow.isVisible) proximityCardWindow.updateConnectionState(state == ConnectionState.CONNECTED)
+                if (devices.value.size > 1 || state == ConnectionState.CONNECTED) updateWidgets()
 
                 if (previousConnectionState == ConnectionState.DISCONNECTED && state == ConnectionState.AVAILABLE) {
                     when (device) {

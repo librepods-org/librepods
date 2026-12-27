@@ -25,15 +25,17 @@ import android.util.SizeF
 import android.util.TypedValue
 import android.widget.RemoteViews
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.onSubscription
 import me.kavishdevar.librepods.R
 
 class BatteryWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        refresh.tryEmit(Unit)
+        updates.tryEmit(Unit)
     }
 
     companion object {
-        internal val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        internal val refresh = updates.onSubscription { emit(Unit) }
 
         internal fun layouts(views: RemoteViews, showPhone: Boolean): RemoteViews {
             val columns = if (showPhone) 4 else 3
