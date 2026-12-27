@@ -100,7 +100,7 @@ fun BatteryIndicator(
         modifier = Modifier
             .background(if (surfaceColor.isSpecified) surfaceColor else if (design.colorStyle == ColorStyle.Custom) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer) // just for haze to work
             .padding(4.dp)
-            .visible(battery.level > 0),
+            .visible(battery.level in 0..100),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
