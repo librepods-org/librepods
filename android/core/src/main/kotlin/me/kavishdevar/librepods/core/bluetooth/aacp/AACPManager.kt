@@ -131,9 +131,9 @@ class AACPManager(private val device: AppleDevice) {
             CoroutineScope(Dispatchers.IO).launch {
                 Log.i(TAG, "starting to read data...")
 
+                val buffer = ByteArray(maxOf(4096, socket.maxReceivePacketSize))
                 while (socket.isConnected) {
                     try {
-                        val buffer = ByteArray(1024)
                         val bytesRead = socket.inputStream.read(buffer)
                         var data: ByteArray
                         if (bytesRead > 0) {

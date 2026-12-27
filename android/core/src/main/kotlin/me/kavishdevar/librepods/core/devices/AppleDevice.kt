@@ -9,7 +9,9 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,10 +63,14 @@ class AppleDevice(
     private val _events = MutableSharedFlow<AppleEvent>()
     val events = _events.asSharedFlow()
 
-    private val _microphoneFrames = MutableSharedFlow<MicrophoneFrame>(
-        extraBufferCapacity = 64
-    )
-    val microphoneFrames = _microphoneFrames.asSharedFlow()
+    class RecordingSession(val recording: Recording) {
+        internal val queue = Channel<MicrophoneFrame>(256)
+        val frames = queue.receiveAsFlow()
+    }
+
+    private val sessions = Channel<RecordingSession>(1)
+    val recordingSessions = sessions.receiveAsFlow()
+    @Volatile private var activeSession: RecordingSession? = null
 
     private val _connectionNumber = MutableStateFlow(0)
     override val connectionNumber = _connectionNumber.asStateFlow()
@@ -77,9 +83,11 @@ class AppleDevice(
 
     // exists because audio processing is done by Service and other parts use Device as source of truth for microphone state and I didn't want to make whole updateState public
     fun updateMicrophoneState(
+        recording: Recording,
         transform: (MicrophoneState) -> MicrophoneState
     ) {
         _state.update {
+            if (it.recordingState.recording != recording) return@update it
             it.copy(
                 microphoneState = transform(it.microphoneState)
             )
@@ -114,7 +122,9 @@ class AppleDevice(
     }
 
     internal fun emitMicrophoneFrame(frame: MicrophoneFrame) {
-        if (!_microphoneFrames.tryEmit(frame)) Log.w("AppleDevice", "mic frame buffer full, dropped ts=${frame.timestamp}")
+        val session = activeSession ?: return
+        val result = session.queue.trySend(frame)
+        if (result.isFailure && !result.isClosed) Log.w(TAG, "Microphone queue full, dropped frame")
     }
 
     val aacp = AACPManager(this)
@@ -175,6 +185,7 @@ class AppleDevice(
             ConnectionState.DISCONNECTING
         }
 
+        finishRecording()
         aacp.disconnect()
 //        att.disconnect()
 
@@ -232,28 +243,30 @@ class AppleDevice(
         reconnectA2dp()
     }
 
+    @Synchronized
     fun startRecording(recording: Recording) {
-        requestMicrophoneStream()
-        updateState {
-            it.copy(
-                recordingState = RecordingState(
-                    isRecording = true,
-                    recording = recording
-                )
-            )
-        }
+        if (activeSession != null) return
+        val session = RecordingSession(recording)
+        if (!sessions.trySend(session).isSuccess) return
+        activeSession = session
+        updateState { it.copy(recordingState = RecordingState(true, recording)) }
+        if (!requestMicrophoneStream()) finishRecording()
     }
-    fun stopRecording() {
+
+    @Synchronized
+    private fun finishRecording() {
+        val session = activeSession ?: return
+        activeSession = null
+        session.queue.close()
+        updateState { it.copy(recordingState = RecordingState(), microphoneState = MicrophoneState()) }
+    }
+
+    @Synchronized
+    fun stopRecording(recording: Recording? = null) {
+        val session = activeSession ?: return
+        if (recording != null && recording != session.recording) return
+        finishRecording()
         endMicrophoneStream()
-        updateState {
-            it.copy(
-                recordingState = RecordingState(
-                    isRecording = false,
-                    recording = null
-                ),
-                microphoneState = MicrophoneState(),
-            )
-        }
     }
 
     fun toggleListeningMode(modeBit: Int) {
