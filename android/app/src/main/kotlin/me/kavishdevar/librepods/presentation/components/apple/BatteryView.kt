@@ -143,18 +143,18 @@ fun BatteryView(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            if (left != null && left.level > 0) {
+                            if (left != null) {
                                 BatteryIndicator(
                                     battery = left,
                                     surfaceColor = surfaceColor
                                 )
                             }
 
-                            if (left != null && left.level > 0 && right != null && right.level > 0) {
+                            if (left != null && right != null) {
                                 Spacer(modifier = Modifier.width(16.dp))
                             }
 
-                            if (right != null && right.level > 0) {
+                            if (right != null) {
                                 BatteryIndicator(
                                     battery = right,
                                     surfaceColor = surfaceColor

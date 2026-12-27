@@ -57,23 +57,23 @@ fun createAirPodsBatteryRichText(
     val airPodsCaseIconName = (airPodsSpec.components.find { it.type == DeviceComponent.CASE }?.iconName?: "AirPodsPro3Case") + "Fill"
     val headsetIconName = airPodsSpec.components.find { it.type == DeviceComponent.HEADSET }?.iconName ?: "AirPodsMax"
 
-    val left = battery.find { it.component == BatteryComponent.LEFT }
+    val left = battery.find { it.component == BatteryComponent.LEFT && it.level in 0..100 }
     val leftLevel = left?.level ?: 0
 
-    val right = battery.find { it.component == BatteryComponent.RIGHT }
+    val right = battery.find { it.component == BatteryComponent.RIGHT && it.level in 0..100 }
     val rightLevel = right?.level ?: 0
 
-    val case = battery.find { it.component == BatteryComponent.CASE }
+    val case = battery.find { it.component == BatteryComponent.CASE && it.level in 0..100 }
     val caseLevel = case?.level ?: 0
 
-    val headset = battery.find { it.component == BatteryComponent.HEADSET }
+    val headset = battery.find { it.component == BatteryComponent.HEADSET && it.level in 0..100 }
     val headsetLevel = headset?.level ?: 0
 
     val individualIcons = ((leftLevel - rightLevel).absoluteValue >= 5 || left?.status != right?.status) || LocalDebugMode.current
 
     val budsBatteryText = if (individualIcons) {
         val leftBatteryText =
-            if (left != null && leftLevel > 0) {
+            if (left != null) {
                 val statusIcon = when (left.status) {
                     BatteryStatus.CHARGING, BatteryStatus.OPTIMIZED_CHARGING -> "\\icon{BoltCircle}"
                     BatteryStatus.NOT_CHARGING -> "\\icon{Circle}"
@@ -83,7 +83,7 @@ fun createAirPodsBatteryRichText(
             } else ""
 
         val rightBatteryText =
-            if (right != null && rightLevel > 0) {
+            if (right != null) {
                 val statusIcon = when (right.status) {
                     BatteryStatus.CHARGING, BatteryStatus.OPTIMIZED_CHARGING -> "\\icon{BoltCircle}"
                     BatteryStatus.NOT_CHARGING -> "\\icon{Circle}"
@@ -93,7 +93,7 @@ fun createAirPodsBatteryRichText(
 
             } else ""
 
-        leftBatteryText + (if (LocalDebugMode.current) "" else "  ") + rightBatteryText
+        (leftBatteryText + (if (LocalDebugMode.current) "" else "  ") + rightBatteryText).trim(' ')
     } else {
         val statusIcon = when {
             left?.status == BatteryStatus.CHARGING || left?.status == BatteryStatus.OPTIMIZED_CHARGING -> "\\icon{BoltCircle}"
@@ -107,7 +107,7 @@ fun createAirPodsBatteryRichText(
         }%"
     }
 
-    val caseBatteryText = if (case != null && caseLevel > 0) {
+    val caseBatteryText = if (case != null) {
         val statusIcon = when (case.status) {
             BatteryStatus.CHARGING, BatteryStatus.OPTIMIZED_CHARGING -> "\\icon{BoltCircle}"
             BatteryStatus.NOT_CHARGING -> "\\icon{Circle}"
@@ -117,8 +117,8 @@ fun createAirPodsBatteryRichText(
     } else ""
 
     return richText(
-        if (left != null && right != null && case != null) {
-            budsBatteryText + (if (LocalDebugMode.current) "" else "  ") + caseBatteryText
+        if (left != null || right != null) {
+            if (case == null) budsBatteryText else budsBatteryText + (if (LocalDebugMode.current) "" else "  ") + caseBatteryText
         } else if (case != null) {
             caseBatteryText
         } else {
