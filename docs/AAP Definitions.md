@@ -28,14 +28,14 @@ It also enables the Adaptive Transparency feature. (We can set Adaptive Transpar
 
 # Requesting notifications
 
-This packet is necessary to receive notifications from the AirPods like ear detection, noise control mode, conversational awareness, battery status, etc.
+Send a notification request to receive updates such as ear detection and noise control mode. The two requests below can give different results for battery status.
 
 *Captured using PacketLogger on an Intel Mac running macOS Sequoia 15.0.1*
 ```plaintext
 04 00 04 00 0F 00 FF FF FE FF
 ```
 
-This packet also works.
+On AirPods Pro 2 (Lightning, A2698), [the test in #770](https://github.com/librepods-org/librepods/issues/770) received battery updates with the following request only.
 
 ```plaintext
 04 00 04 00 0F 00 FF FF FF FF
@@ -74,12 +74,12 @@ Example packet from AirPods Pro 2
 | Byte      | Interpretation                     |
 |-----------|------------------------------------|
 | 7th byte  | Battery Count - 3                  |
-| 8th byte  | Battery type - Left                |
+| 8th byte  | Battery type - Right               |
 | 9th byte  | Spacer, value = 0x01               |
 | 10th byte | Battery level 100%                 |
 | 11th byte | Battery status - Discharging       |
 | 12th byte | Battery component end value = 0x01 |
-| 13th byte | Battery type - Right               |
+| 13th byte | Battery type - Left                |
 | 14th byte | Spacer, value = 0x01               |
 | 15th byte | Battery level 99%                  |
 | 16th byte | Battery status - Charging          |
