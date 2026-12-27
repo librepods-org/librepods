@@ -1167,47 +1167,21 @@ class AACPManager(private val device: AppleDevice) {
                 SensorServiceType.HEARTRATE,
                 SensorServiceType.HEARTRATEv2 -> {
                     val payload = data.command.payload.toByteArray()
-                    val timestamp = Clock.System.now()
-                    if (payload.size == 18) {
-                        if (payload[17].toInt() != 0) {
-                            Log.i(
-                                TAG,
-                                "Skipping payload: ${payload.toHexString()}"
-                            )
-                            return
-                        }
+                    if (payload.size != 18) {
+                        Log.w(TAG, "Unexpected heart rate payload size: ${payload.size}")
+                        return
+                    }
+                    if (payload[17].toInt() != 0) return
 
-                        val heartRate = payload[1].toInt() and 0xFF
+                    val sample = HeartRateSample(
+                        bpm = payload[1].toInt() and 0xFF,
+                        timestamp = Clock.System.now()
+                    )
 
-                        if (device.state.value.hrmState != BuddyState.ACTIVE) {
-                            device.updateState {
-                                it.copy(
-                                    hrmState = BuddyState.ACTIVE
-                                )
-                            }
-                        }
-
-                        Log.i(
-                            TAG,
-                            "hr: $heartRate bpm"
-                        )
-
-                        val heartRateSample = HeartRateSample(
-                            bpm = heartRate,
-                            timestamp = timestamp
-                        )
-
-                        device.updateState {
-                            it.copy(
-                                currentHeartRate = heartRateSample
-                            )
-                        }
-
-                    } else {
-                        Log.w(
-                            TAG,
-                            "Unexpected payload size for HEARTRATEv2: ${payload.size}, payload: ${payload.toHexString()}"
-                        )
+                    device.updateState {
+                        // A report already in flight can arrive after stopHr().
+                        if (it.hrmState == BuddyState.INACTIVE) it
+                        else it.copy(hrmState = BuddyState.ACTIVE, currentHeartRate = sample)
                     }
                 }
 
