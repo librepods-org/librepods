@@ -6,6 +6,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.database.widget.WidgetConfigDao
 import me.kavishdevar.librepods.database.widget.WidgetConfigEntity
@@ -24,15 +25,14 @@ class WidgetConfigRepository(
         }
     }
 
+    fun removeWidgets(ids: IntArray) {
+        _widgetConfigs.update { configs -> configs.filterNot { it.appWidgetId in ids } }
+        scope.launch { widgetConfigDao.delete(ids.toList()) }
+    }
+
     fun setWidgetConfig(widgetConfig: WidgetConfigEntity) {
-        val existingConfig = _widgetConfigs.value.find { it.appWidgetId == widgetConfig.appWidgetId }
-        if (existingConfig != null) {
-            val updatedConfigs = _widgetConfigs.value.map {
-                if (it.appWidgetId == widgetConfig.appWidgetId) widgetConfig else it
-            }
-            _widgetConfigs.value = updatedConfigs
-        } else {
-            _widgetConfigs.value += widgetConfig
+        _widgetConfigs.update { configs ->
+            configs.filterNot { it.appWidgetId == widgetConfig.appWidgetId } + widgetConfig
         }
 
         scope.launch {
