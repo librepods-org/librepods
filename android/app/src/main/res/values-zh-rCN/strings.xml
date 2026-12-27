@@ -135,6 +135,25 @@
 助听功能仅适用于有轻度至中度听力损失感知的人群。</string>
     <string name="media_assist">媒体辅助</string>
     <string name="media_assist_description">AirPods Pro 可以使用听力测试的结果进行调整，以提高音乐、视频和通话的清晰度。</string>
+    <string name="ma_switch">音乐和视频</string>
+    <string name="ma_fetch">从耳机读取</string>
+    <string name="ma_loading">正在读取听力图…</string>
+    <string name="ma_strength">自动补偿</string>
+    <string name="ma_reset">重置微调</string>
+    <string name="ma_delete">删除本机曲线</string>
+    <string name="ma_delete_confirm">删除本机曲线？</string>
+    <string name="ma_wait">已保存到本机 · 等待播放</string>
+    <string name="ma_disabled">已保存到本机 · 未开启</string>
+    <string name="ma_route">等待这副 AirPods 成为音频输出</string>
+    <string name="ma_pause">其他音频正在使用 · 已暂停</string>
+    <string name="ma_active">手机音效已接入播放会话</string>
+    <string name="ma_unavailable">未能加载双声道音效，请检查播放器或其他音效应用。</string>
+    <string name="ma_store_error">本机曲线无法读写，音效已停用。</string>
+    <string name="ma_read_error">未读到已保存的听力图。请确认耳机已连接，并临时开启“模拟为 Apple 设备”。</string>
+    <string name="ma_db">%1$.1f dB</string>
+    <string name="ma_local">仅本机 · 频段最高 0 dB</string>
+    <string name="ma_balance">左右平衡</string>
+    <string name="ma_balance_changes">左耳 %1$s dB　右耳 %2$s dB</string>
     <string name="adjust_media">调整音乐和视频</string>
     <string name="adjust_calls">调整通话</string>
     <string name="widget">小组件</string>

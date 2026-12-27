@@ -102,6 +102,7 @@ fun AppleSettingsRoute(
     navigateToRightLongPress: () -> Unit,
     navigateToPurchase: () -> Unit,
     navigateToEqualizer: () -> Unit,
+    navigateToMediaAssist: () -> Unit,
     navigateToHeadTracking: () -> Unit,
     navigateToAccessibility: () -> Unit,
     navigateToVersion: () -> Unit,
@@ -138,6 +139,7 @@ fun AppleSettingsRoute(
         navigateToRightLongPress = navigateToRightLongPress,
         navigateToPurchase = navigateToPurchase,
         navigateToEqualizer = navigateToEqualizer,
+        navigateToMediaAssist = navigateToMediaAssist,
         navigateToHeadTracking = navigateToHeadTracking,
         navigateToAccessibility = navigateToAccessibility,
         navigateToVersion = navigateToVersion,
@@ -178,6 +180,7 @@ fun AppleSettingsScreen(
     navigateToRightLongPress: () -> Unit,
     navigateToPurchase: () -> Unit,
     navigateToEqualizer: () -> Unit,
+    navigateToMediaAssist: () -> Unit,
     navigateToHeadTracking: () -> Unit,
     navigateToAccessibility: () -> Unit,
     navigateToVersion: () -> Unit,
@@ -484,6 +487,7 @@ fun AppleSettingsScreen(
                         )
                     },
                     navigateToEqualizer = navigateToEqualizer,
+                    navigateToMediaAssist = navigateToMediaAssist.takeIf { hasHearingAidCapability },
                     vendorIdHook = uiState.vendorIdHook,
                     isPremium = uiState.isPremium
                 )
@@ -665,6 +669,7 @@ fun AppleSettingsScreenPreviewApple() {
             navigateToRightLongPress = {},
             navigateToPurchase = {},
             navigateToEqualizer = {},
+            navigateToMediaAssist = {},
             navigateToHeadTracking = {},
             navigateToAccessibility = {},
             navigateToVersion = {},
@@ -706,6 +711,7 @@ fun AppleSettingsScreenPreviewMaterial() {
             navigateToRightLongPress = {},
             navigateToPurchase = {},
             navigateToEqualizer = {},
+            navigateToMediaAssist = {},
             navigateToHeadTracking = {},
             navigateToAccessibility = {},
             navigateToVersion = {},

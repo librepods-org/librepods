@@ -58,6 +58,7 @@ import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.media.MediaAssist
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.BatteryComponent
@@ -93,6 +94,8 @@ class LibrePodsService: Service() {
     }
 
     private val binder = LocalBinder()
+    internal lateinit var mediaAssist: MediaAssist
+        private set
 
     private val _devices = MutableStateFlow<Map<MacAddress, Device<*, *, *>>>(emptyMap())
     val devices = _devices.asStateFlow()
@@ -266,6 +269,13 @@ class LibrePodsService: Service() {
     override fun onCreate() {
         super.onCreate()
 
+        mediaAssist = MediaAssist(applicationContext)
+        serviceCoroutineScope.launch {
+            devices.collect { all ->
+                mediaAssist.devices(all.values.filterIsInstance<AppleDevice>().map { it.macAddress.value }.toSet())
+            }
+        }
+
         observeAppSettings()
 
         registerBluetoothReceivers()
@@ -343,6 +353,7 @@ class LibrePodsService: Service() {
         unregisterBluetoothReceivers()
         bleManager.stop()
         serviceCoroutineScope.cancel("Service stopped")
+        mediaAssist.close()
         super.onDestroy()
     }
 

@@ -1,4 +1,5 @@
 [versions]
+junit = "4.13.2"
 accompanistPermissions = "0.37.3"
 agp = "9.4.1"
 kotlin = "2.4.21"
@@ -34,6 +35,7 @@ ktxSerialization = "1.11.0"
 materialKolor = "6.0.0"
 
 [libraries]
+junit = { module = "junit:junit", version.ref = "junit" }
 accompanist-permissions = { module = "com.google.accompanist:accompanist-permissions", version.ref = "accompanistPermissions" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }

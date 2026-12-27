@@ -45,11 +45,12 @@ fun AudioSettings(
     onLoudSoundReductionCheckedChange: (Boolean) -> Unit,
 
     navigateToEqualizer: () -> Unit,
+    navigateToMediaAssist: (() -> Unit)?,
 
     vendorIdHook: Boolean,
     isPremium: Boolean
 ) {
-    if (adaptiveVolumeCapability || conversationAwarenessCapability || loudSoundReductionCapability) {
+    if (adaptiveVolumeCapability || conversationAwarenessCapability || loudSoundReductionCapability || navigateToMediaAssist != null) {
         StyledList(title = stringResource(R.string.audio)) {
             if (adaptiveVolumeCapability) {
                 styledToggle(
@@ -78,6 +79,13 @@ fun AudioSettings(
                     checked = loudSoundReductionChecked,
                     onCheckedChange = onLoudSoundReductionCheckedChange,
                     enabled = isPremium,
+                )
+            }
+
+            if (navigateToMediaAssist != null) {
+                styledListItem(
+                    contentText = stringResource(R.string.media_assist),
+                    onClick = navigateToMediaAssist
                 )
             }
 

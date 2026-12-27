@@ -30,6 +30,8 @@ import me.kavishdevar.librepods.presentation.screens.apple.HearingAidScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HearingProtectionScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HeartRateRoute
 import me.kavishdevar.librepods.presentation.screens.apple.LongPress
+import me.kavishdevar.librepods.presentation.screens.apple.MediaAssistScreen
+import me.kavishdevar.librepods.services.LibrePodsService
 import me.kavishdevar.librepods.presentation.screens.apple.MicrophoneSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.apple.OverlaySettingsRoute
 import me.kavishdevar.librepods.presentation.screens.apple.ProxConnectSettingsRoute
@@ -149,6 +151,7 @@ fun RenderScreenContent(
                 navigateToRightLongPress = { navigate(Screen.LongPress(screen.macAddress, right)) },
                 navigateToPurchase = ::navigateToPurchase,
                 navigateToEqualizer = { navigate(Screen.Equalizer(screen.macAddress)) },
+                navigateToMediaAssist = { navigate(Screen.MediaAssist(screen.macAddress)) },
                 navigateToHeadTracking = { navigate(Screen.HeadTracking(screen.macAddress)) },
                 navigateToAccessibility = { navigate(Screen.Accessibility(screen.macAddress)) },
                 navigateToVersion = { navigate(Screen.VersionInfo(screen.macAddress)) },
@@ -318,6 +321,12 @@ fun RenderScreenContent(
                 viewModel = viewModel,
                 navigateBack = navigateBack
             )
+        }
+
+        is Screen.MediaAssist -> {
+            val device = devices[screen.macAddress] as? AppleDevice ?: return
+            val service = device.context as? LibrePodsService ?: return
+            MediaAssistScreen(device, service.mediaAssist, navigateBack)
         }
 
         is Screen.Equalizer -> {
