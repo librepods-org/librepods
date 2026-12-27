@@ -119,24 +119,20 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
     }
 
     fun enableA2dp() {
+        if (context.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") != PackageManager.PERMISSION_GRANTED) return
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 if (profile == BluetoothProfile.A2DP) {
-                    if (context.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") == PackageManager.PERMISSION_GRANTED) {
-                        try {
-                            val policyMethod = proxy.javaClass.getMethod("setConnectionPolicy", BluetoothDevice::class.java, Int::class.java)
-                            Log.d(TAG, "calling A2DP.setConnectionPolicy(100)")
-                            policyMethod.invoke(proxy, bluetoothDevice, 100)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        } finally {
-                            bluetoothAdapter.closeProfileProxy(BluetoothProfile.A2DP, proxy)
-                        }
-                    }
-                    else {
-                        Log.i(TAG, "not setting connection policy for A2DP, no BLUETOOTH_PRIVILEGED permission. just called connect")
+                    try {
+                        val policyMethod = proxy.javaClass.getMethod("setConnectionPolicy", BluetoothDevice::class.java, Int::class.java)
+                        Log.d(TAG, "calling A2DP.setConnectionPolicy(100)")
+                        policyMethod.invoke(proxy, bluetoothDevice, 100)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    } finally {
+                        bluetoothAdapter.closeProfileProxy(BluetoothProfile.A2DP, proxy)
                     }
                 }
             }
@@ -146,27 +142,24 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
     }
 
     fun enableHeadset() {
+        if (context.checkSelfPermission("android.permission.MODIFY_PHONE_STATE") != PackageManager.PERMISSION_GRANTED) return
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 if (profile == BluetoothProfile.HEADSET) {
-                    if (context.checkSelfPermission("android.permission.MODIFY_PHONE_STATE") == PackageManager.PERMISSION_GRANTED) {
-                        try {
-                            val policyMethod = proxy.javaClass.getMethod(
-                                "setConnectionPolicy",
-                                BluetoothDevice::class.java,
-                                Int::class.java
-                            )
-                            Log.d(TAG, "calling HEADSET.setConnectionPolicy(100)")
-                            policyMethod.invoke(proxy, bluetoothDevice, 100)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        } finally {
-                            bluetoothAdapter.closeProfileProxy(BluetoothProfile.HEADSET, proxy)
-                        }
-                    } else {
-                        Log.d(TAG, "not setting connection policy for HEADSET, no MODIFIY_PHONE_STATE permission")
+                    try {
+                        val policyMethod = proxy.javaClass.getMethod(
+                            "setConnectionPolicy",
+                            BluetoothDevice::class.java,
+                            Int::class.java
+                        )
+                        Log.d(TAG, "calling HEADSET.setConnectionPolicy(100)")
+                        policyMethod.invoke(proxy, bluetoothDevice, 100)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    } finally {
+                        bluetoothAdapter.closeProfileProxy(BluetoothProfile.HEADSET, proxy)
                     }
                 }
             }
