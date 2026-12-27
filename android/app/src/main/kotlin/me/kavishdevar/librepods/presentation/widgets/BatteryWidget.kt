@@ -35,24 +35,31 @@ class BatteryWidget : AppWidgetProvider() {
     companion object {
         internal val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-        // The launcher picks a layout for each instance, including after a resize.
-        internal fun layouts(compact: RemoteViews, showPhone: Boolean): RemoteViews {
-            val large = RemoteViews(compact)
-            fun square(id: Int, size: Float) {
-                large.setViewLayoutWidth(id, size, TypedValue.COMPLEX_UNIT_DIP)
-                large.setViewLayoutHeight(id, size, TypedValue.COMPLEX_UNIT_DIP)
-            }
-            for (id in intArrayOf(R.id.phone_battery_ring, R.id.left_battery_ring, R.id.right_battery_ring, R.id.case_battery_ring)) {
-                square(id, 64f)
-            }
-            for (id in intArrayOf(R.id.phone_battery_icon, R.id.left_battery_icon, R.id.right_battery_icon, R.id.case_battery_icon)) {
-                square(id, 30f)
-            }
-            for (id in intArrayOf(R.id.phone_battery_widget, R.id.left_battery_widget, R.id.right_battery_widget, R.id.case_battery_widget)) {
-                large.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, 17f)
-            }
+        internal fun layouts(views: RemoteViews, showPhone: Boolean): RemoteViews {
             val columns = if (showPhone) 4 else 3
-            return RemoteViews(mapOf(SizeF(1f, 1f) to compact, SizeF(72f * columns, 112f) to large))
+            val large = RemoteViews(views)
+            // A launcher can reapply either variant to the same views after a resize.
+            views.setSizes(42f, 20f, 14f)
+            large.setSizes(64f, 30f, 17f)
+            return RemoteViews(mapOf(SizeF(1f, 1f) to views, SizeF(72f * columns, 112f) to large))
+        }
+
+        private fun RemoteViews.setSizes(ring: Float, icon: Float, text: Float) {
+            fun square(id: Int, size: Float) {
+                setViewLayoutWidth(id, size, TypedValue.COMPLEX_UNIT_DIP)
+                setViewLayoutHeight(id, size, TypedValue.COMPLEX_UNIT_DIP)
+            }
+
+            fun component(frame: Int, image: Int, label: Int) {
+                square(frame, ring)
+                square(image, icon)
+                setTextViewTextSize(label, TypedValue.COMPLEX_UNIT_SP, text)
+            }
+
+            component(R.id.phone_battery_ring, R.id.phone_battery_icon, R.id.phone_battery_widget)
+            component(R.id.left_battery_ring, R.id.left_battery_icon, R.id.left_battery_widget)
+            component(R.id.right_battery_ring, R.id.right_battery_icon, R.id.right_battery_widget)
+            component(R.id.case_battery_ring, R.id.case_battery_icon, R.id.case_battery_widget)
         }
     }
 }
