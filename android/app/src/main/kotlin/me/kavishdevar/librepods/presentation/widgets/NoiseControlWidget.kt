@@ -51,11 +51,10 @@ class NoiseControlWidget : AppWidgetProvider() {
         internal fun update(context: Context, manager: AppWidgetManager, id: Int, modes: ListeningModes?) {
             val views = RemoteViews(context.packageName, R.layout.listening_mode_widget)
             fun button(view: Int, mode: Int) {
-                val background = when {
-                    modes?.current == mode -> R.drawable.shape_widget_button_active
-                    mode == 1 || (mode == 3 && modes?.allowOff != true) -> R.drawable.shape_widget_button_start
-                    mode == 2 -> R.drawable.shape_widget_button_end
-                    else -> R.drawable.shape_widget_button_middle
+                val background = if (modes?.current == mode) {
+                    R.drawable.shape_widget_button_active
+                } else {
+                    R.drawable.shape_widget_button_middle
                 }
                 views.setInt(view, "setBackgroundResource", background)
                 val intent = Intent(context, LibrePodsService::class.java).apply {
