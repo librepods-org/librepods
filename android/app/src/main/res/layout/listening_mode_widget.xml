@@ -27,10 +27,13 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
+                android:autoSizeMaxTextSize="13sp"
+                android:autoSizeMinTextSize="10dp"
+                android:autoSizeTextType="uniform"
                 android:gravity="center"
+                android:maxLines="2"
                 android:text="@string/off"
-                android:textColor="@color/white"
-                android:textSize="13sp" />
+                android:textColor="@color/white" />
         </LinearLayout>
 
         <LinearLayout
