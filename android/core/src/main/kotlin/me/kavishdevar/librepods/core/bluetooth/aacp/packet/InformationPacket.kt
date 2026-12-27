@@ -1,13 +1,10 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp.packet
 
-import android.util.Log
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MessageOpcode
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.PacketDestination
-
-private const val TAG = "InformationPacket"
 
 data class InformationPacket(
     val metadata: AppleMetadata,
@@ -23,7 +20,8 @@ data class InformationPacket(
     companion object {
         fun parse(
             packet: ByteArray,
-        ): InformationPacket {
+        ): InformationPacket? {
+            if (packet.size < 6) return null
             val payload = packet.copyOfRange(6, packet.size)
 
             var index = 0
@@ -41,18 +39,18 @@ data class InformationPacket(
                 strings.add(str)
             }
 
-            Log.i(TAG, "parse: strings: $strings")
-
+            // The first field precedes the accessory name and model number.
+            if (strings.size < 3) return null
             strings.removeAt(0)
 
-            val model = AirPodsModel.fromModelNumber(strings.getOrNull(1)?: "A3063")
+            val model = AirPodsModel.fromModelNumber(strings[1])
 
             return InformationPacket(
                 metadata = AppleMetadata(
-                    name = strings.getOrNull(0) ?: "",
+                    name = strings[0],
                     model = model,
                     modelName = AirPodsSpecs.getSpec(model).displayName,
-                    modelNumber = strings.getOrNull(1) ?: "",
+                    modelNumber = strings[1],
                     manufacturer = strings.getOrNull(2) ?: "",
                     serialNumber = strings.getOrNull(3) ?: "",
                     leftSerialNumber = strings.getOrNull(8) ?: "",

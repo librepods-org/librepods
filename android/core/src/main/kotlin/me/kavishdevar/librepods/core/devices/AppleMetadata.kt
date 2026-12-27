@@ -25,6 +25,21 @@ data class AppleMetadata(
 
     val color: DeviceColor = DeviceColor.Unknown
 ): DeviceMetadata {
+    // Version 3 is a decimal representation of the packed build number.
+    private val packedVersion: Int?
+        get() = version3.toIntOrNull()?.takeIf { it >= 0x100000 }
+
+    val firmwareMajor: Int?
+        get() = packedVersion?.ushr(20)
+
+    val firmwareBuild: String?
+        get() {
+            val value = packedVersion ?: return null
+            if (value and 0xf != 0) return null
+            val letter = 'A' + (value shr 16 and 0xf)
+            return "${value ushr 20}$letter${value shr 4 and 0xfff}"
+        }
+
     override val iconName: String
         get() = AirPodsSpecs.getSpec(model).genericIconName
 }
