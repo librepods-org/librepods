@@ -36,6 +36,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,6 +98,9 @@ class LibrePodsService: Service() {
     private val _devices = MutableStateFlow<Map<MacAddress, Device<*, *, *>>>(emptyMap())
     val devices = _devices.asStateFlow()
 
+    private val loading = ConcurrentHashMap<MacAddress, Job>()
+    private val connecting = mutableMapOf<MacAddress, Job>()
+    private val disconnecting = mutableMapOf<MacAddress, Job>()
     private val serviceCoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     val irkMap = mutableMapOf<MacAddress, ByteArray>()
@@ -257,7 +261,7 @@ class LibrePodsService: Service() {
                     TAG,
                     "Connecting to ${device.macAddress.toRedactedString()} (state state: $accessoryState) for $trigger"
                 )
-                device.connect()
+                serviceCoroutineScope.launch(Dispatchers.Main) { connectDevice(device) }
                 break
             }
         }
@@ -304,7 +308,7 @@ class LibrePodsService: Service() {
                 LibrePodsIntents.ACTION_CONNECT -> {
                     val macAddress = intent.getStringExtra(LibrePodsIntents.Extras.MAC_ADDRESS)?.let { MacAddress(it) }
                     val device = devices.value[macAddress]
-                    device?.connect()
+                    device?.let(::connectDevice)
                 }
                 LibrePodsIntents.ACTION_SET_ANC_MODE -> {
                     val appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
@@ -349,71 +353,45 @@ class LibrePodsService: Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     private fun onDeviceConnected(bluetoothDevice: BluetoothDevice) {
-        if (devices.value[MacAddress(bluetoothDevice.address)]?.connectionState?.value == ConnectionState.CONNECTED) {
+        val mac = MacAddress(bluetoothDevice.address)
+        if (connecting[mac]?.isActive == true ||
+            (disconnecting[mac]?.isActive != true && devices.value[mac]?.connectionState?.value == ConnectionState.CONNECTED)
+        ) {
             Log.d(TAG, "Device already connected: ${bluetoothDevice.address}")
             return
         }
 
-        val device = devices.value[MacAddress(bluetoothDevice.address)] ?: createDevice(bluetoothDevice)
+        val device = devices.value[mac] ?: createDevice(bluetoothDevice)
 
         if (device == null) {
             Log.d(TAG, "Unsupported device connected: ${bluetoothDevice.address}")
             return
         }
 
-        when (device) {
-            is AppleDevice -> CoroutineScope(Dispatchers.IO).launch {
-                Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
-
-                appleRepository.load(device.macAddress)?.let { entity ->
-                    val cache = entity.cache
-                    Log.i(
-                        TAG,
-                        "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
-                    )
-                    val settings = entity.settings
-                    Log.i(
-                        TAG,
-                        "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
-                    )
-                    val metadata = entity.metadata
-                    Log.i(
-                        TAG,
-                        "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
-                    )
-
-                    device.loadInitialState(
-                        state = AppleState().copy(
-                            capabilities = cache.capabilities,
-                            magicKeys = cache.magicKeys,
-                            controlStates = cache.controlStates,
-                        ),
-                        settings = settings,
-                        metadata = metadata
-                    )
-
-                    if (device.settings.value.hrmAlertEnabled) {
-                        device.startHr()
-                    }
-                }
-            }
-        }
-
-        device.connect()
-
-        Log.i(
-            TAG,
-            "Device connected: ${device.macAddress.toRedactedString()} (${device.javaClass.simpleName})"
-        )
-
         _devices.update { it + (device.macAddress to device) }
+        connectDevice(device)
+    }
+
+    private fun connectDevice(device: Device<*, *, *>) {
+        val mac = device.macAddress
+        if (connecting[mac]?.isActive == true) return
+        val closing = disconnecting[mac]
+        connecting[mac] = serviceCoroutineScope.launch {
+            closing?.join()
+            loading[mac]?.join()
+            device.connect()
+        }
     }
 
     private fun onDeviceDisconnected(mac: MacAddress) {
         Log.i(TAG, "Device disconnected: $mac")
         val device = devices.value[mac]?: return
-        device.disconnect()
-        updateDeviceNotification(device = device)
+        connecting.remove(mac)?.cancel()
+        if (disconnecting[mac]?.isActive == true) return
+        disconnecting[mac] = serviceCoroutineScope.launch {
+            device.disconnect()
+            updateDeviceNotification(device = device)
+        }
     }
 
     private fun loadDevices() {
@@ -432,6 +410,7 @@ class LibrePodsService: Service() {
                 notificationManager.createNotificationChannel(channel)
 
                 _devices.update { it + (device.macAddress to device) }
+                if (device.connectionState.value == ConnectionState.AVAILABLE) connectDevice(device)
             }
         }
     }
@@ -508,7 +487,7 @@ class LibrePodsService: Service() {
         }
 
         when (device) {
-            is AppleDevice -> CoroutineScope(Dispatchers.IO).launch {
+            is AppleDevice -> loading[device.macAddress] = serviceCoroutineScope.launch {
                 Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
 
                 appleRepository.load(device.macAddress)?.let { entity ->
@@ -529,29 +508,14 @@ class LibrePodsService: Service() {
                         Log.d(TAG, "Loaded ENC_KEY for device ${device.macAddress.toRedactedString()}")
                     }
 
-                    Log.i(
-                        TAG,
-                        "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
-                    )
-                    val settings = entity.settings
-                    Log.i(
-                        TAG,
-                        "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
-                    )
-                    val metadata = entity.metadata
-                    Log.i(
-                        TAG,
-                        "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
-                    )
-
                     device.loadInitialState(
                         state = AppleState().copy(
                             capabilities = cache.capabilities,
                             magicKeys = cache.magicKeys,
                             controlStates = cache.controlStates,
                         ),
-                        settings = settings,
-                        metadata = metadata
+                        settings = entity.settings,
+                        metadata = entity.metadata
                     )
                 }
 
@@ -570,7 +534,11 @@ class LibrePodsService: Service() {
     fun observeConnectionState(device: Device<*, *, *>) {
         serviceCoroutineScope.launch {
             var previousConnectionState = ConnectionState.DISCONNECTED
+            loading[device.macAddress]?.join()
             device.connectionState.collect { state ->
+                if (state == ConnectionState.CONNECTED && device is AppleDevice && device.settings.value.hrmAlertEnabled) {
+                    device.startHr()
+                }
                 if (proximityCardWindow.isVisible) proximityCardWindow.updateConnectionState(state == ConnectionState.CONNECTED)
 
                 if (previousConnectionState == ConnectionState.DISCONNECTED && state == ConnectionState.AVAILABLE) {
@@ -659,7 +627,7 @@ class LibrePodsService: Service() {
                                         batteries = state.battery,
                                         spec = AirPodsSpecs.getSpec(device.metadata.value.model),
                                         onConnect = {
-                                            device.connect()
+                                            connectDevice(device)
                                         },
                                         airPodsConnected = device.connectionState.value == ConnectionState.CONNECTED
                                     )
@@ -670,7 +638,7 @@ class LibrePodsService: Service() {
                                     batteries = state.battery,
                                     spec = AirPodsSpecs.getSpec(device.metadata.value.model),
                                     onConnect = {
-                                        device.connect()
+                                        connectDevice(device)
                                     },
                                     airPodsConnected = device.connectionState.value == ConnectionState.CONNECTED
                                 )
@@ -924,8 +892,10 @@ class LibrePodsService: Service() {
                     val notificationManager = getSystemService(NotificationManager::class.java)
                     val channel =
                         notificationManager.getNotificationChannel("device_${device.macAddress}")
-                    channel?.name = "Device ${metadata.name}"
-                    notificationManager.createNotificationChannel(channel)
+                    if (channel != null) {
+                        channel.name = "Device ${metadata.name}"
+                        notificationManager.createNotificationChannel(channel)
+                    }
                 }
                 previousMetadata = metadata
             }
