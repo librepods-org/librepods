@@ -36,6 +36,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,6 +98,7 @@ class LibrePodsService: Service() {
     private val _devices = MutableStateFlow<Map<MacAddress, Device<*, *, *>>>(emptyMap())
     val devices = _devices.asStateFlow()
 
+    private val loading = ConcurrentHashMap<MacAddress, Job>()
     private val connecting = mutableMapOf<MacAddress, Job>()
     private val disconnecting = mutableMapOf<MacAddress, Job>()
     private val serviceCoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -366,44 +368,6 @@ class LibrePodsService: Service() {
             return
         }
 
-        when (device) {
-            is AppleDevice -> CoroutineScope(Dispatchers.IO).launch {
-                Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
-
-                appleRepository.load(device.macAddress)?.let { entity ->
-                    val cache = entity.cache
-                    Log.i(
-                        TAG,
-                        "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
-                    )
-                    val settings = entity.settings
-                    Log.i(
-                        TAG,
-                        "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
-                    )
-                    val metadata = entity.metadata
-                    Log.i(
-                        TAG,
-                        "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
-                    )
-
-                    device.loadInitialState(
-                        state = AppleState().copy(
-                            capabilities = cache.capabilities,
-                            magicKeys = cache.magicKeys,
-                            controlStates = cache.controlStates,
-                        ),
-                        settings = settings,
-                        metadata = metadata
-                    )
-
-                    if (device.settings.value.hrmAlertEnabled) {
-                        device.startHr()
-                    }
-                }
-            }
-        }
-
         _devices.update { it + (device.macAddress to device) }
         connectDevice(device)
     }
@@ -414,6 +378,7 @@ class LibrePodsService: Service() {
         val closing = disconnecting[mac]
         connecting[mac] = serviceCoroutineScope.launch {
             closing?.join()
+            loading[mac]?.join()
             device.connect()
         }
     }
@@ -522,7 +487,7 @@ class LibrePodsService: Service() {
         }
 
         when (device) {
-            is AppleDevice -> CoroutineScope(Dispatchers.IO).launch {
+            is AppleDevice -> loading[device.macAddress] = serviceCoroutineScope.launch {
                 Log.i(TAG, "Loading device ${device.macAddress.toRedactedString()} from db")
 
                 appleRepository.load(device.macAddress)?.let { entity ->
@@ -543,29 +508,14 @@ class LibrePodsService: Service() {
                         Log.d(TAG, "Loaded ENC_KEY for device ${device.macAddress.toRedactedString()}")
                     }
 
-                    Log.i(
-                        TAG,
-                        "Loaded cached state for device ${device.macAddress.toRedactedString()}: $cache"
-                    )
-                    val settings = entity.settings
-                    Log.i(
-                        TAG,
-                        "Loaded settings for device ${device.macAddress.toRedactedString()}: $settings"
-                    )
-                    val metadata = entity.metadata
-                    Log.i(
-                        TAG,
-                        "Loaded metadata for device ${device.macAddress.toRedactedString()}: $metadata"
-                    )
-
                     device.loadInitialState(
                         state = AppleState().copy(
                             capabilities = cache.capabilities,
                             magicKeys = cache.magicKeys,
                             controlStates = cache.controlStates,
                         ),
-                        settings = settings,
-                        metadata = metadata
+                        settings = entity.settings,
+                        metadata = entity.metadata
                     )
                 }
 
@@ -584,7 +534,11 @@ class LibrePodsService: Service() {
     fun observeConnectionState(device: Device<*, *, *>) {
         serviceCoroutineScope.launch {
             var previousConnectionState = ConnectionState.DISCONNECTED
+            loading[device.macAddress]?.join()
             device.connectionState.collect { state ->
+                if (state == ConnectionState.CONNECTED && device is AppleDevice && device.settings.value.hrmAlertEnabled) {
+                    device.startHr()
+                }
                 if (proximityCardWindow.isVisible) proximityCardWindow.updateConnectionState(state == ConnectionState.CONNECTED)
 
                 if (previousConnectionState == ConnectionState.DISCONNECTED && state == ConnectionState.AVAILABLE) {
@@ -938,8 +892,10 @@ class LibrePodsService: Service() {
                     val notificationManager = getSystemService(NotificationManager::class.java)
                     val channel =
                         notificationManager.getNotificationChannel("device_${device.macAddress}")
-                    channel?.name = "Device ${metadata.name}"
-                    notificationManager.createNotificationChannel(channel)
+                    if (channel != null) {
+                        channel.name = "Device ${metadata.name}"
+                        notificationManager.createNotificationChannel(channel)
+                    }
                 }
                 previousMetadata = metadata
             }
