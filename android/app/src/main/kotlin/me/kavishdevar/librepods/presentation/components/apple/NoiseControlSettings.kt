@@ -115,6 +115,7 @@ fun NoiseControlSettings(
     onNoiseControlModeChanged: (Int) -> Unit,
     adaptiveStrength: Int = 0,
     onAdaptiveStrengthChanged: (Int) -> Unit,
+    showAdaptive: Boolean = true,
     showLabels: Boolean = true
 ) {
     val design = LocalDesign.current
@@ -139,7 +140,7 @@ fun NoiseControlSettings(
                         R.drawable.ic_transparency
                     )
                 )
-                add(
+                if (showAdaptive) add(
                     Triple(
                         NoiseControlMode.ADAPTIVE,
                         R.string.adaptive,
@@ -228,7 +229,8 @@ fun NoiseControlSettings(
             val iconRowHeight = remember { mutableStateOf(0.dp) }
             val width = remember { mutableStateOf(0.dp) }
 
-            val currentMode by rememberUpdatedState(noiseControlModeValue)
+            val currentMode by rememberUpdatedState(if (!showAdaptive && noiseControlModeValue == 4) 3 else noiseControlModeValue)
+            val hasAdaptive by rememberUpdatedState(showAdaptive)
             val currentStrength by rememberUpdatedState(adaptiveStrength)
             val currentShowOff by rememberUpdatedState(showOffListeningMode)
             val currentWidth by rememberUpdatedState(width.value.value)
@@ -238,8 +240,9 @@ fun NoiseControlSettings(
 
             val offOffset = if (currentShowOff  && currentMode != 4) 1f else 0f
 
-            val targetModeWidth = currentWidth / if (currentMode == 4) (5f + offOffset) else (3f + offOffset)
-            val targetAdaptiveWidth = targetModeWidth * if (currentMode == 4) 3f else 1f
+            val adaptiveSlots = if (!showAdaptive) 0f else if (currentMode == 4) 3f else 1f
+            val targetModeWidth = currentWidth / (2f + adaptiveSlots + offOffset)
+            val targetAdaptiveWidth = targetModeWidth * adaptiveSlots
             val targetOffWidth = if (currentShowOff && currentMode != 4) targetModeWidth else 0f
 
             val modeWidth by animateFloatAsState(
@@ -258,11 +261,11 @@ fun NoiseControlSettings(
             val currentModeWidth by rememberUpdatedState(modeWidth)
             val currentTransparencyStart by rememberUpdatedState(offWidth)
             val currentAdaptiveStart by rememberUpdatedState(offWidth + modeWidth)
-            val currentAncStart by rememberUpdatedState(offWidth + modeWidth * if (currentMode == 4) 4f else 2f)
+            val currentAncStart by rememberUpdatedState(offWidth + modeWidth + adaptiveWidth)
 
             val targetTransparencyStart by rememberUpdatedState(targetOffWidth)
             val targetAdaptiveStart by rememberUpdatedState(targetOffWidth + targetModeWidth)
-            val targetAncStart by rememberUpdatedState(targetOffWidth + targetModeWidth * if (currentMode == 4) 4f else 2f)
+            val targetAncStart by rememberUpdatedState(targetOffWidth + targetModeWidth + targetAdaptiveWidth)
             val currentTargetModeWidth by rememberUpdatedState(targetModeWidth)
 
             val velocityTracker = VelocityTracker()
@@ -274,9 +277,9 @@ fun NoiseControlSettings(
             var isDragging by remember { mutableStateOf(false) }
             val currentIsDragging by rememberUpdatedState(isDragging)
 
-            LaunchedEffect(width.value, noiseControlModeValue, adaptiveStrength, showOffListeningMode) {
+            LaunchedEffect(width.value, currentMode, showAdaptive, adaptiveStrength, showOffListeningMode) {
                 if (!isDragging && width.value > 0.dp) {
-                    val targetOffset = when (noiseControlModeValue) {
+                    val targetOffset = when (currentMode) {
                         1 -> 0f
                         3 -> targetTransparencyStart
                         4 -> targetAdaptiveStart + adaptiveStrength * (targetAncStart - targetAdaptiveStart - currentTargetModeWidth) / 100f
@@ -308,19 +311,11 @@ fun NoiseControlSettings(
                             if (currentWidth == 0f) return@map null
                             val thumbCenter = currentOffset + (currentModeWidth / 2f)
 
-                            if (currentShowOff) {
-                                when {
-                                    thumbCenter < currentTransparencyStart -> 1
-                                    thumbCenter < currentAdaptiveStart -> 3
-                                    thumbCenter < currentAncStart -> 4
-                                    else -> 2
-                                }
-                            } else {
-                                when {
-                                    thumbCenter < currentAdaptiveStart -> 3
-                                    thumbCenter < currentAncStart -> 4
-                                    else -> 2
-                                }
+                            when {
+                                currentShowOff && thumbCenter < currentTransparencyStart -> 1
+                                thumbCenter < currentAdaptiveStart -> 3
+                                hasAdaptive && thumbCenter < currentAncStart -> 4
+                                else -> 2
                             }
                         }
                         .distinctUntilChanged()
@@ -450,7 +445,7 @@ fun NoiseControlSettings(
                                 )
                             }
                         }
-                        Box(
+                        if (showAdaptive) Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .width(adaptiveWidth.dp)
@@ -603,7 +598,7 @@ fun NoiseControlSettings(
                                 maxLines = 1,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
+                            if (showAdaptive) Text(
                                 text = stringResource(R.string.adaptive),
                                 style = MaterialTheme.typography.labelSmall,
                                 textAlign = TextAlign.Center,
