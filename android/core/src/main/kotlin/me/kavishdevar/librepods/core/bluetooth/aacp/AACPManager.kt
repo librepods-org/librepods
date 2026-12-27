@@ -412,7 +412,7 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.CONNECTED_DEVICES -> {
                 try {
-                    val packet = ConnectedDevicesPacket.parse(packet)
+                    val packet = ConnectedDevicesPacket.parse(packet, device.state.value.connectedDevices)
 
                     device.updateState {
                         it.copy (
@@ -426,29 +426,22 @@ class AACPManager(private val device: AppleDevice) {
             }
 
             MessageOpcode.SMART_ROUTING_RESPONSE -> {
+                if (packet.size < 12) {
+                    Log.w(TAG, "Missing Smart Routing sender")
+                    return
+                }
                 val packetString = packet.decodeToString()
                 val sender =
                     packet.sliceArray(6..11).reversedArray().joinToString(":") { "%02X".format(it) }
 
-                // if (connectedDevices.find { it.mac == sender }?.type == null && packetString.contains("btName")) {
-                //     val nameStartIndex = packetString.indexOf("btName") + 8
-                //     val nameEndIndex = if (packetString.contains("other")) (packetString.indexOf("otherDevice") - 1) else (packetString.indexOf("nearbyAudio") - 1)
-                //     val name = packet.sliceArray(nameStartIndex..nameEndIndex).decodeToString()
-                //     connectedDevices.find { it.mac == sender }?.type = name
-                //     Log.d(TAG, "Device $sender is named $name")
-                // } // doesn't work, it's different for Mac and iPad. just hardcoding for now
-                if ("iPad" in packetString) {
-                    device.state.value.connectedDevices.find { it.macAddress.value == sender }?.type = "iPad"
-                } else if ("Mac" in packetString) {
-                    device.state.value.connectedDevices.find { it.macAddress.value == sender }?.type = "Mac"
-                } else if ("iPhone" in packetString) { // not sure if this is it - don't have an iphone
-                    device.state.value.connectedDevices.find { it.macAddress.value == sender }?.type = "iPhone"
-                } else if ("Linux" in packetString) {
-                    device.state.value.connectedDevices.find { it.macAddress.value == sender }?.type = "Linux"
-                } else if ("Android" in packetString) {
-                    device.state.value.connectedDevices.find { it.macAddress.value == sender }?.type = "Android"
+                val type = listOf("iPad", "Mac", "iPhone", "Linux", "Android").firstOrNull { it in packetString }
+                if (type != null) {
+                    device.updateState { state ->
+                        state.copy(connectedDevices = state.connectedDevices.map {
+                            if (it.macAddress.value == sender) it.copy(type = type) else it
+                        })
+                    }
                 }
-                Log.i(TAG, "Smart Routing Response from $sender: $packetString, type: ${device.state.value.connectedDevices.find { it.macAddress.value == sender }?.type}")
                 if (packetString.contains("SetOwnershipToFalse")) {
                     CoroutineScope(Dispatchers.IO).launch {
                         device.emitEvent(

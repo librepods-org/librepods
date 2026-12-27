@@ -1,12 +1,9 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp.packet
 
-import android.util.Log
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ConnectedDevice
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MessageOpcode
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.devices.PacketDestination
-
-private const val TAG = "ConnectedDevicesPacket"
 
 data class ConnectedDevicesPacket(
     val connectedDevices: List<ConnectedDevice>,
@@ -22,33 +19,27 @@ data class ConnectedDevicesPacket(
     companion object {
         fun parse(
             packet: ByteArray,
+            previous: List<ConnectedDevice> = emptyList(),
         ): ConnectedDevicesPacket {
-            if (packet.size < 8) {
+            if (packet.size < 9) {
                 throw IllegalArgumentException("Data array too short to parse Connected Devices Response")
             }
 
             val payload = packet.copyOfRange(6, packet.size)
 
-            val deviceCount = payload[2].toInt()
+            val deviceCount = payload[2].toUByte().toInt()
+            require(payload.size >= 3 + deviceCount * 8) { "Incomplete connected device list" }
             val devices = mutableListOf<ConnectedDevice>()
 
             var offset = 3
 
             for (i in 0 until deviceCount) {
-                if (offset + 8 > payload.size) {
-                    Log.w(
-                        TAG,
-                        "Data array too short to parse all connected devices, returning what we have"
-                    )
-                    break
-                }
-
                 val macAddress = MacAddress(payload.sliceArray(offset until offset + 6).toHexString(HexFormat{ upperCase = true }).chunked(2).joinToString(":"))
 
                 val info1 = payload[offset + 6]
                 val info2 = payload[offset + 7]
 
-                val existingDevice = devices.find { it.macAddress == macAddress }
+                val existingDevice = previous.find { it.macAddress == macAddress }
                 devices.add(ConnectedDevice(macAddress, info1, info2, existingDevice?.type))
                 offset += 8
             }
