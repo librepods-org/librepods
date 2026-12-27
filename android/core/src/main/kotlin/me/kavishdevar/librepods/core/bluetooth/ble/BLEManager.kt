@@ -252,7 +252,8 @@ class BLEManager(
         publicMac: MacAddress,
         data: ByteArray
     ) {
-        lastSeenMap[publicMac] = System.currentTimeMillis()
+        // The last 16 bytes follow the public fields through the accessory state.
+        if (data.size < 11 + 16 || data[2] != 0x01.toByte()) return
         val encrypted = data.copyOfRange(data.size - 16, data.size)
 
         val plaintext = try {
@@ -265,11 +266,7 @@ class BLEManager(
             return
         }
 
-        if (plaintext == null) {
-            Log.e(TAG, "decrypted data is null for device ${publicMac.toRedactedString()}")
-        }
-
-        val paired = data[2].toInt() == 1
+        lastSeenMap[publicMac] = System.currentTimeMillis()
         val modelId = ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
 
         val status = data[5].toInt() and 0xFF
@@ -296,7 +293,7 @@ class BLEManager(
                 BatteryComponent.RIGHT to rightByteIndex
             )) {
                 val raw = plaintext[index].toInt() and 0xFF
-                if (raw == 0xFF) continue
+                if ((raw and 0x7F) > 100) continue
                 val charging = raw and 0x80 != 0
                 add(
                     Battery(
@@ -318,34 +315,25 @@ class BLEManager(
         if (device != null) {
             val previousState = device.state.value
 
-            val updates = batteries.associateBy { it.component }
-            val merged = (previousState.battery.filterNot { it.component in updates } + updates.values).toSet()
-
-            val budInCase = batteries.find { it.component == BatteryComponent.LEFT }?.status != BatteryStatus.CHARGING ||
-                    batteries.find { it.component == BatteryComponent.LEFT }?.status != BatteryStatus.OPTIMIZED_CHARGING ||
-                    batteries.find { it.component == BatteryComponent.RIGHT }?.status != BatteryStatus.CHARGING ||
-                    batteries.find { it.component == BatteryComponent.RIGHT }?.status != BatteryStatus.OPTIMIZED_CHARGING
-
             device.updateState { state ->
-                state.copy(
-                    battery = merged
-                )
+                state.copy(battery = state.battery.mergeAdvert(batteries))
             }
 
-            if (!previousState.battery.hasSameState(merged)) {
+            if (!previousState.battery.hasSameState(device.state.value.battery)) {
                 Log.d(
                     TAG,
                     "battery changed for ${device.macAddress.toRedactedString()}: ${device.state.value.battery.format()}"
                 )
             }
 
-            if ((previousState.primaryComponent != if (primaryLeft) DeviceComponent.LEFT else DeviceComponent.RIGHT) && !budInCase) {
-                device.updateState { state ->
-                    state.copy(
-                        primaryComponent = if (primaryLeft) DeviceComponent.LEFT else DeviceComponent.RIGHT
-                    )
-                }
-                Log.d(TAG, "primary component changed for ${device.macAddress.toRedactedString()}: ${if (primaryLeft) DeviceComponent.LEFT else DeviceComponent.RIGHT}")
+            // Once connected, the AACP role packet is authoritative.
+            val bothOut = batteries.count {
+                (it.component == BatteryComponent.LEFT || it.component == BatteryComponent.RIGHT) &&
+                    it.status == BatteryStatus.NOT_CHARGING
+            } == 2
+            val primary = if (primaryLeft) DeviceComponent.LEFT else DeviceComponent.RIGHT
+            if (bothOut && device.connectionState.value != ConnectionState.CONNECTED && previousState.primaryComponent != primary) {
+                device.updateState { it.copy(primaryComponent = primary) }
             }
 
             if (previousState.state != state) {
@@ -472,16 +460,11 @@ class BLEManager(
                         val device = (getDevices()[publicMac] as? AppleDevice) ?: continue
                         val previousState = device.state.value
 
-                        val updates = batteries.associateBy { it.component }
-                        val merged = (previousState.battery.filterNot { it.component in updates } + updates.values).toSet()
-
                         device.updateState { state ->
-                            state.copy(
-                                battery = merged
-                            )
+                            state.copy(battery = state.battery.mergeAdvert(batteries))
                         }
 
-                        if (!previousState.battery.hasSameState(merged)) {
+                        if (!previousState.battery.hasSameState(device.state.value.battery)) {
                             Log.d(
                                 TAG,
                                 "battery changed for ${device.macAddress.toRedactedString()} from case: ${device.state.value.battery.format()}"
@@ -495,6 +478,11 @@ class BLEManager(
             offset = payloadEnd
         }
         return false
+    }
+
+    private fun Set<Battery>.mergeAdvert(updates: Set<Battery>): Set<Battery> {
+        if (updates.isEmpty()) return this
+        return filterNot { old -> updates.any { it.component == old.component } }.toSet() + updates
     }
 
     private fun isValidCasePlaintext(pt: ByteArray): Boolean {
