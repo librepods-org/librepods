@@ -291,7 +291,6 @@ fun AppleSettingsScreen(
                 }
                 item(key = "listening_mode") {
                     NoiseControlSettings(
-                        modifier = if (design.system == DesignSystem.Apple) Modifier.height(100.dp) else Modifier,
                         showAdaptive = BaseCapability.ADAPTIVE_AUDIO in baseCapabilities,
                         showOffListeningMode = state.showsOff(metadata.model),
                         noiseControlModeValue = state.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.getOrNull(0)?.toInt() ?: 3,

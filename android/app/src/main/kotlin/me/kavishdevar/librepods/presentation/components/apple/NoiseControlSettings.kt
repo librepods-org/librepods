@@ -208,7 +208,6 @@ fun NoiseControlSettings(
                                     text = stringResource(labelRes),
                                     style = MaterialTheme.typography.labelSmall,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -372,8 +371,7 @@ fun NoiseControlSettings(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .weight(1f)
+                        modifier = (if (showLabels) Modifier.height(68.dp) else Modifier.weight(1f))
                             .fillMaxWidth()
                             .onGloballyPositioned {
                                 with(density) {
@@ -580,13 +578,12 @@ fun NoiseControlSettings(
                                     else MaterialTheme.colorScheme.surfaceContainerHigh
                                 ), // else backdrop doesn't work
                         ) {
-                            if (showOffListeningMode) {
+                            if (offOffset > 0f) {
                                 Text(
                                     text = stringResource(R.string.off),
                                     style = MaterialTheme.typography.labelSmall,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.width(offWidth.dp),
-                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -594,25 +591,22 @@ fun NoiseControlSettings(
                                 text = stringResource(R.string.transparency),
                                 style = MaterialTheme.typography.labelSmall,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.width(modeWidth.dp),
-                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             if (showAdaptive) Text(
                                 text = stringResource(R.string.adaptive),
                                 style = MaterialTheme.typography.labelSmall,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.width(adaptiveWidth.dp),
-                                maxLines = 1,
+                                modifier = Modifier.weight(adaptiveSlots),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = stringResource(R.string.noise_cancellation),
                                 style = MaterialTheme.typography.labelSmall,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.width(modeWidth.dp),
+                                modifier = Modifier.weight(1f),
                                 minLines = 2,
-                                maxLines = 2,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
