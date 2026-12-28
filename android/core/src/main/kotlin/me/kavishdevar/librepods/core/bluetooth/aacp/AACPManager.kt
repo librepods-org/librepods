@@ -59,7 +59,6 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.BatterySource
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.DeviceComponent
-import me.kavishdevar.librepods.core.devices.hasSameBatteryState
 import me.kavishdevar.librepods.core.utils.HeadTracking
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -261,7 +260,7 @@ class AACPManager(private val device: AppleDevice) {
                             cacheDisconnectedComponentBattery &&
                             battery.status == BatteryStatus.DISCONNECTED &&
                             existing != null &&
-                            battery.source != BatterySource.CASE_ADVERT
+                            battery.source == BatterySource.AACP
                         ) {
                             battery.copy(level = existing.level)
                         } else {
@@ -276,7 +275,7 @@ class AACPManager(private val device: AppleDevice) {
                     }
 
                     state.copy(
-                        battery = merged.takeUnless { state.battery.hasSameBatteryState(it) }?: state.battery,
+                        battery = merged,
                         aacpPackets = state.aacpPackets + batteryPacket
                     )
                 }
@@ -560,10 +559,8 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.MICROPHONE_STREAM -> {
                 try {
-                    MicrophoneFrame.parsePacket(packet).forEach{ frame ->
-                        CoroutineScope(Dispatchers.IO).launch {
-                            device.emitMicrophoneFrame(frame)
-                        }
+                    MicrophoneFrame.parsePacket(packet).forEach { frame ->
+                        device.emitMicrophoneFrame(frame)
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to parse microphoneState packet", e)
@@ -1155,31 +1152,16 @@ class AACPManager(private val device: AppleDevice) {
                 SensorServiceType.CMA,
                 SensorServiceType.DEVMOTION6 -> {
                     val payload = data.command.payload.toByteArray()
-
-                    if (payload.size != 58) {
-                        Log.w(
-                            TAG,
-                            "Unexpected payload size for ACTIVITY/DEVMOTION6: ${payload.size}, payload: ${payload.toHexString()}"
-                        )
+                    if (!HeadTracking.updateFromPayload(payload)) {
+                        Log.d(TAG, "Ignoring invalid motion report: ${payload.toHexString()}")
                         return
                     }
 
-                    fun i16(offset: Int): Int =
-                        (payload[offset].toInt() and 0xFF) or
-                            ((payload[offset + 1].toInt() and 0xFF) shl 8)
-                                .let { value ->
-                                    if (value and 0x8000 != 0) value - 0x10000 else value
-                                }
-
                     if (device.state.value.headTrackingState != BuddyState.ACTIVE) {
                         device.updateState {
-                            it.copy(
-                                headTrackingState = BuddyState.ACTIVE
-                            )
+                            it.copy(headTrackingState = BuddyState.ACTIVE)
                         }
                     }
-
-                    HeadTracking.addAccel(i16(device.settings.value.headGesturesVerticalOffset).toFloat(), i16(device.settings.value.headGesturesHorizontalOffset).toFloat())
                 }
 
                 SensorServiceType.HEARTRATE,
