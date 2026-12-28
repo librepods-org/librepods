@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.core.data.recording.Recording
 import java.io.File
 import kotlin.time.Clock
@@ -38,6 +39,11 @@ class RecordingRepository(
             file = file,
             createdAt = now
         )
+    }
+
+    suspend fun delete(recording: Recording): Boolean = withContext(Dispatchers.IO) {
+        val file = recording.file
+        file.parentFile == recordingsDir && file.extension == "wav" && file.isFile && file.delete()
     }
 
     val savedRecordings = callbackFlow {

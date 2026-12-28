@@ -171,6 +171,12 @@ class AppleViewModel(
     fun startRecording() = device.startRecording(recordingRepository.createRecording())
     fun stopRecording() = device.stopRecording()
 
+    fun deleteRecording(recording: Recording, onFailure: () -> Unit) {
+        viewModelScope.launch {
+            if (!recordingRepository.delete(recording)) onFailure()
+        }
+    }
+
     fun toggleListeningMode(modeBit: Int) = device.toggleListeningMode(modeBit)
 
     fun setLongPressAction(side: String, action: StemAction) = device.setLongPressAction(side, action)

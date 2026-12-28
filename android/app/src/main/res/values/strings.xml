@@ -292,6 +292,11 @@
     <string name="i_agree">I agree</string>
     <string name="recorder">Recorder</string>
     <string name="share_recording">Share</string>
+    <string name="delete">Delete</string>
+    <string name="delete_recording">Delete recording from %1$s</string>
+    <string name="delete_recording_title">Delete recording?</string>
+    <string name="delete_recording_message">The recording from %1$s will be permanently deleted.</string>
+    <string name="delete_recording_failed">Couldn’t delete the recording.</string>
     <string name="recordings">Recordings</string>
     <string name="recorder_description">Use AirPods high-quality microphone to record audio.</string>
     <string name="heart_rate">Heart Rate</string>
