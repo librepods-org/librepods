@@ -69,7 +69,7 @@ fun VersionScreen(
 
                 styledListItem(
                     contentText = stringResource(R.string.version) + " 3",
-                    supportingText = metadata.version3,
+                    supportingText = metadata.firmwareBuild?.let { "$it (${metadata.version3})" } ?: metadata.version3,
                     enabled = false
                 )
             }
