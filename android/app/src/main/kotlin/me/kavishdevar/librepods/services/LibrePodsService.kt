@@ -819,28 +819,22 @@ class LibrePodsService: Service() {
                         )
 
                         when (state.conversationAwarenessState) {
-                            1 -> {
-                                MediaController.startSpeaking()
-                                MediaController.setVolume(
-                                    deviceSettings.conversationAwarenessVolume.toInt()
+                            // Both reports ask for the same level. Don't restart a fade or undo a manual edit.
+                            1, 2 -> if (state.conversationAwarenessState != 2 || previousState.conversationAwarenessState != 1) {
+                                MediaController.duckVolume(
+                                    deviceSettings.conversationAwarenessReducedVolume.toInt(),
+                                    deviceSettings.conversationAwarenessFadeMs
                                 )
                             }
 
-                            2 -> {
-                                MediaController.setVolume(
-                                    deviceSettings.conversationAwarenessReducedVolume.toInt()
-                                )
-                            }
+                            3 -> MediaController.duckVolume(
+                                maxOf(
+                                    deviceSettings.conversationAwarenessVolume,
+                                    deviceSettings.conversationAwarenessReducedVolume
+                                ).toInt()
+                            )
 
-                            3 -> {
-                                MediaController.setVolume(
-                                    deviceSettings.conversationAwarenessVolume.toInt()
-                                )
-                            }
-
-                            6, 7, 8, 9 -> {
-                                MediaController.stopSpeaking()
-                            }
+                            6, 7, 8, 9 -> MediaController.stopSpeaking()
                         }
                     }
 

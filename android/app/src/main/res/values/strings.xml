@@ -26,6 +26,10 @@
     <string name="right">Right</string>
     <string name="conversation_awareness">Conversation Awareness</string>
     <string name="conversation_awareness_description">Lowers media volume and reduces background noise when you start speaking to other people.</string>
+    <string name="speech_volume">Volume while speaking</string>
+    <string name="speech_volume_value">%1$d%% of maximum, capped at your current volume</string>
+    <string name="speech_fade">Fade down</string>
+    <string name="speech_fade_value">%1$d ms · 0 for instant</string>
     <string name="personalized_volume">Personalized Volume</string>
     <string name="personalized_volume_description">Adjusts the volume of media in response to your environment.</string>
     <string name="noise_cancellation_single_airpod">Noise Cancellation with Single AirPod</string>
