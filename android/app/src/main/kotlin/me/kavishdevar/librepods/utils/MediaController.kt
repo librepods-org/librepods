@@ -39,6 +39,7 @@ object MediaController {
     private lateinit var audioManager: AudioManager
     private var iPausedTheMedia = false
     private var pausedBy: Pair<MacAddress, Int>? = null
+    private var pauseObserved = false
 
     @Synchronized
     fun pausedFor(source: Pair<MacAddress, Int>) = iPausedTheMedia && pausedBy == source
@@ -115,9 +116,22 @@ object MediaController {
         audioManager.registerAudioPlaybackCallback(cb, null)
     }
 
+    @Synchronized
+    private fun observePause(configs: List<AudioPlaybackConfiguration>) {
+        val source = pausedBy ?: return
+        val playing = configs.any {
+            it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA &&
+                it.audioAttributes.contentType != AudioAttributes.CONTENT_TYPE_SONIFICATION
+        }
+        // Once playback restarts, a later pause belongs to the player.
+        if (pauseObserved && playing) forgetPause(source.first)
+        pauseObserved = !playing
+    }
+
     val cb = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             super.onPlaybackConfigChanged(configs)
+            if (configs != null) observePause(configs)
             val now = SystemClock.uptimeMillis()
             val isActive = audioManager.isMusicActive
             Log.d("MediaController", "Playback config changed, iPausedTheMedia: $iPausedTheMedia, isActive: $isActive, pausedForOtherDevice: $pausedForOtherDevice, lastKnownIsMusicActive: $lastKnownIsMusicActive")
@@ -291,6 +305,7 @@ object MediaController {
         Log.d("MediaController", "Sending pause with iPausedTheMedia: $iPausedTheMedia, userPlayedTheMedia: $userPlayedTheMedia, isMusicActive: ${audioManager.isMusicActive}, force: $force")
         if ((audioManager.isMusicActive) && (!userPlayedTheMedia || force)) {
             pausedBy = source
+            pauseObserved = false
             iPausedTheMedia = true
             userPlayedTheMedia = false
             audioManager.dispatchMediaKeyEvent(
