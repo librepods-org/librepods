@@ -819,28 +819,15 @@ class LibrePodsService: Service() {
                         )
 
                         when (state.conversationAwarenessState) {
-                            1 -> {
-                                MediaController.startSpeaking()
-                                MediaController.setVolume(
-                                    deviceSettings.conversationAwarenessVolume.toInt()
-                                )
-                            }
+                            1, 3 -> MediaController.duckVolume(
+                                deviceSettings.conversationAwarenessVolume.toInt()
+                            )
 
-                            2 -> {
-                                MediaController.setVolume(
-                                    deviceSettings.conversationAwarenessReducedVolume.toInt()
-                                )
-                            }
+                            2 -> MediaController.duckVolume(
+                                deviceSettings.conversationAwarenessReducedVolume.toInt()
+                            )
 
-                            3 -> {
-                                MediaController.setVolume(
-                                    deviceSettings.conversationAwarenessVolume.toInt()
-                                )
-                            }
-
-                            6, 7, 8, 9 -> {
-                                MediaController.stopSpeaking()
-                            }
+                            6, 7, 8, 9 -> MediaController.stopSpeaking()
                         }
                     }
 

@@ -361,43 +361,53 @@ object MediaController {
         )
     }
 
+    /**
+     * Conversation awareness levels are a fixed share of the maximum volume, so on their own they
+     * can sit *above* what the user was listening at. Never let ducking raise the volume.
+     */
     @Synchronized
-    fun startSpeaking() {
-        if (initialVolume == null) {
-            initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        }
-
-        Log.d(
-            "MediaController",
-            "Starting speaking, initial volume: $initialVolume",
-        )
+    fun duckVolume(volumePercent: Int) {
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        // The first report we see can be level 2 or 3. A new burst can also
+        // interrupt the previous restore, in which case we keep its target.
+        val original = initialVolume?.takeIf { current == expectedVolume } ?: current
+        initialVolume = original
+        smoothVolumeTransition(current, minOf(maxVolume * volumePercent / 100, original))
     }
-
 
     @Synchronized
     fun stopSpeaking() {
         val original = initialVolume ?: return
-
-        smoothVolumeTransition(
-            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
-            original,
-        )
-
-        initialVolume = null
+        smoothVolumeTransition(expectedVolume, original, restoring = true)
     }
 
-    private fun smoothVolumeTransition(fromVolume: Int, toVolume: Int) {
+    private var expectedVolume = 0
+    private var volumeTransitionGeneration = 0
+
+    private fun smoothVolumeTransition(fromVolume: Int, toVolume: Int, restoring: Boolean = false) {
         Log.d("MediaController", "Smooth volume transition from $fromVolume to $toVolume")
         val step = if (fromVolume < toVolume) 1 else -1
         val delay = 50L
-        var currentVolume = fromVolume
+        expectedVolume = fromVolume
+        val generation = ++volumeTransitionGeneration
 
         handler.post(object : Runnable {
-            override fun run() {
-                if (currentVolume != toVolume) {
-                    currentVolume += step
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, currentVolume, 0)
+            override fun run(): Unit = synchronized(MediaController) {
+                if (generation != volumeTransitionGeneration) return
+                // Leave a manual volume change alone, including during a fade.
+                if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != expectedVolume) {
+                    initialVolume = null
+                    return
+                }
+                if (expectedVolume != toVolume) {
+                    expectedVolume += step
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, expectedVolume, 0)
+                }
+                if (expectedVolume != toVolume) {
                     handler.postDelayed(this, delay)
+                } else if (restoring) {
+                    initialVolume = null
                 }
             }
         })
