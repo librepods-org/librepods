@@ -13,7 +13,17 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            binary: librepods
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            binary: librepods-aarch64
+    runs-on: ${{ matrix.runner }}
 
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +35,8 @@ jobs:
 
       - name: Install AppImage tools
         run: |
-          wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -O /usr/local/bin/appimagetool
-          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage -O /usr/local/bin/linuxdeploy
+          wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage -O /usr/local/bin/appimagetool
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.arch }}.AppImage -O /usr/local/bin/linuxdeploy
           chmod +x /usr/local/bin/{appimagetool,linuxdeploy}
 
       - name: Install Rust
@@ -39,7 +49,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             linux-rust/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('linux-rust/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('linux-rust/Cargo.lock') }}
 
       - name: Build AppImage and Binary
         working-directory: linux-rust
@@ -47,25 +57,25 @@ jobs:
           cargo build --release --verbose
           just
           mkdir -p dist
-          cp target/release/librepods dist/librepods
-          mv dist/LibrePods-x86_64.AppImage dist/librepods-x86_64.AppImage
+          cp target/release/librepods dist/${{ matrix.binary }}
+          mv dist/LibrePods-${{ matrix.arch }}.AppImage dist/librepods-${{ matrix.arch }}.AppImage
 
       - name: Upload AppImage artifact
         if: "!startsWith(github.ref, 'refs/tags/linux-v')"
         uses: actions/upload-artifact@v4
         with:
-          name: librepods-x86_64.AppImage
-          path: linux-rust/dist/librepods-x86_64.AppImage
+          name: librepods-${{ matrix.arch }}.AppImage
+          path: linux-rust/dist/librepods-${{ matrix.arch }}.AppImage
 
       - name: Upload binary artifact
         if: "!startsWith(github.ref, 'refs/tags/linux-v')"
         uses: actions/upload-artifact@v4
         with:
-          name: librepods
-          path: linux-rust/dist/librepods
+          name: ${{ matrix.binary }}
+          path: linux-rust/dist/${{ matrix.binary }}
 
       - name: Create tarball for Flatpak
-        if: startsWith(github.ref, 'refs/tags/linux-v')
+        if: startsWith(github.ref, 'refs/tags/linux-v') && matrix.arch == 'x86_64'
         working-directory: linux-rust
         run: |
           VERSION="${GITHUB_REF_NAME#linux-v}"
@@ -74,7 +84,7 @@ jobs:
           echo "TAR_PATH=linux-rust/dist/librepods-v${VERSION}-source.tar.gz" >> $GITHUB_ENV
 
       - name: Create GitHub Release (AppImage + binary + source)
-        if: startsWith(github.ref, 'refs/tags/linux-v')
+        if: startsWith(github.ref, 'refs/tags/linux-v') && matrix.arch == 'x86_64'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}

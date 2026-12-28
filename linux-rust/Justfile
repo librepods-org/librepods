@@ -1,6 +1,7 @@
 APP_NAME := "librepods"
 DESKTOP_FILE := "assets/me.kavishdevar.librepods.desktop"
 ICON_FILE := "assets/icon.png"
+ARCH := arch()
 
 default: build-appimage
 
@@ -47,7 +48,7 @@ build-appimage: build prepare bundle
     set -euo pipefail
     tmpdir="$(cat .appdir_path)"
     mkdir -p dist
-    appimagetool "$tmpdir" "dist/LibrePods-x86_64.AppImage"
+    appimagetool "$tmpdir" "dist/LibrePods-{{ARCH}}.AppImage"
     rm -rf "$tmpdir" .appdir_path
     echo "Done!"
 
