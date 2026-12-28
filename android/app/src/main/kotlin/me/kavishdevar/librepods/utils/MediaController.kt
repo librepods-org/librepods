@@ -366,14 +366,14 @@ object MediaController {
      * can sit *above* what the user was listening at. Never let ducking raise the volume.
      */
     @Synchronized
-    fun duckVolume(volumePercent: Int) {
+    fun duckVolume(volumePercent: Int, fadeMs: Int = 250) {
         val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         // The first report we see can be level 2 or 3. A new burst can also
         // interrupt the previous restore, in which case we keep its target.
         val original = initialVolume?.takeIf { current == expectedVolume } ?: current
         initialVolume = original
-        smoothVolumeTransition(current, minOf(maxVolume * volumePercent / 100, original))
+        smoothVolumeTransition(current, minOf(maxVolume * volumePercent.coerceIn(0, 100) / 100, original), fadeMs = fadeMs)
     }
 
     @Synchronized
@@ -385,10 +385,22 @@ object MediaController {
     private var expectedVolume = 0
     private var volumeTransitionGeneration = 0
 
-    private fun smoothVolumeTransition(fromVolume: Int, toVolume: Int, restoring: Boolean = false) {
+    private fun smoothVolumeTransition(
+        fromVolume: Int,
+        toVolume: Int,
+        restoring: Boolean = false,
+        fadeMs: Int? = null,
+    ) {
         Log.d("MediaController", "Smooth volume transition from $fromVolume to $toVolume")
-        val step = if (fromVolume < toVolume) 1 else -1
-        val delay = 50L
+        // Start on the first speech report and finish in at most five steps, even on a 150-step stream.
+        val drop = fromVolume - toVolume
+        val steps = if (fadeMs == null || drop <= 0) 0 else minOf(5, drop)
+        val step = when {
+            steps == 0 -> 1
+            fadeMs == 0 -> drop
+            else -> (drop + steps - 1) / steps
+        }
+        val delay = if (steps > 0) checkNotNull(fadeMs).coerceIn(0, 1000).toLong() / steps else 50L
         expectedVolume = fromVolume
         val generation = ++volumeTransitionGeneration
 
@@ -401,7 +413,8 @@ object MediaController {
                     return
                 }
                 if (expectedVolume != toVolume) {
-                    expectedVolume += step
+                    expectedVolume = if (expectedVolume < toVolume) expectedVolume + 1
+                        else maxOf(toVolume, expectedVolume - step)
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, expectedVolume, 0)
                 }
                 if (expectedVolume != toVolume) {

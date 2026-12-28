@@ -819,12 +819,19 @@ class LibrePodsService: Service() {
                         )
 
                         when (state.conversationAwarenessState) {
-                            1, 3 -> MediaController.duckVolume(
-                                deviceSettings.conversationAwarenessVolume.toInt()
-                            )
+                            // Both reports ask for the same level. Don't restart a fade or undo a manual edit.
+                            1, 2 -> if (state.conversationAwarenessState != 2 || previousState.conversationAwarenessState != 1) {
+                                MediaController.duckVolume(
+                                    deviceSettings.conversationAwarenessReducedVolume.toInt(),
+                                    deviceSettings.conversationAwarenessFadeMs
+                                )
+                            }
 
-                            2 -> MediaController.duckVolume(
-                                deviceSettings.conversationAwarenessReducedVolume.toInt()
+                            3 -> MediaController.duckVolume(
+                                maxOf(
+                                    deviceSettings.conversationAwarenessVolume,
+                                    deviceSettings.conversationAwarenessReducedVolume
+                                ).toInt()
                             )
 
                             6, 7, 8, 9 -> MediaController.stopSpeaking()
