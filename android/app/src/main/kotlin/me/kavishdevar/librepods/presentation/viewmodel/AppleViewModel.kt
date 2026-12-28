@@ -140,7 +140,7 @@ class AppleViewModel(
     )
 
     fun disconnect() = device.disconnect()
-    fun recordings(): List<Recording> = recordingRepository.recordings()
+    val recordings = recordingRepository.savedRecordings
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: ByteArray): Boolean =
         device.setControlCommand(identifier, value)

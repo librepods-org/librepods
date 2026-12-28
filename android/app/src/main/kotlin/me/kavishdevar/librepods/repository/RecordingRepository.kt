@@ -2,6 +2,13 @@ package me.kavishdevar.librepods.repository
 
 import android.content.Context
 import android.os.Environment
+import android.os.FileObserver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import me.kavishdevar.librepods.core.data.recording.Recording
 import java.io.File
 import kotlin.time.Clock
@@ -32,6 +39,20 @@ class RecordingRepository(
             createdAt = now
         )
     }
+
+    val savedRecordings = callbackFlow {
+        val events = FileObserver.MOVED_TO or FileObserver.MOVED_FROM or FileObserver.DELETE
+        val observer = object : FileObserver(recordingsDir, events) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path?.endsWith(".wav") == true) trySend(Unit)
+            }
+        }
+        observer.startWatching()
+        trySend(Unit)
+        awaitClose { observer.stopWatching() }
+    }.conflate()
+        .map { recordings() }
+        .flowOn(Dispatchers.IO)
 
     fun recordings(): List<Recording> =
         recordingsDir

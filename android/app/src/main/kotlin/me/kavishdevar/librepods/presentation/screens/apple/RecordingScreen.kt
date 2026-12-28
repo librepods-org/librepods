@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.toMutableStateList
@@ -58,13 +57,12 @@ fun RecordingScreenRoute(
     navigateBack: (() -> Unit)?
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val recordings by viewModel.recordings.collectAsState(emptyList())
 
     RecordingScreen(
         uiState = uiState,
         navigateBack = navigateBack,
-        recordings = remember(viewModel, uiState.state.recordingState.isRecording) {
-            if (uiState.state.recordingState.isRecording) emptyList() else viewModel.recordings()
-        },
+        recordings = recordings,
         startRecording = viewModel::startRecording,
         stopRecording = viewModel::stopRecording,
     )
@@ -214,7 +212,10 @@ fun RecordingScreen(
                         modifier = Modifier.verticalScroll(scrollState)
                     ) {
                         if (recordings.isNotEmpty()) {
-                            StyledList(title = stringResource(R.string.recordings)) {
+                            StyledList(
+                                title = stringResource(R.string.recordings),
+                                key = recordings
+                            ) {
                                 recordings.forEach {
                                     val text = formatter.format(
                                         Instant.ofEpochMilli(it.createdAt.toEpochMilliseconds())

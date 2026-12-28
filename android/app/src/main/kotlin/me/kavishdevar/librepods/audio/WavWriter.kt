@@ -4,14 +4,16 @@ import java.io.File
 import java.io.RandomAccessFile
 
 class WavWriter(
-    file: File,
+    private val file: File,
     private val sampleRate: Int = 64_000,
     private val channels: Int = 1,
     private val bitsPerSample: Int = 16
 ) : AutoCloseable {
 
+    // Keep the clip out of the list until the decoder has drained and the header is final.
+    private val pending = file.resolveSibling("${file.name}.part")
     private val raf = try {
-        RandomAccessFile(file, "rw")
+        RandomAccessFile(pending, "rw")
     } catch (e: Exception) {
         throw Exception("Failed to open file for writing", e)
     }
@@ -27,13 +29,13 @@ class WavWriter(
     }
 
     override fun close() {
-        raf.seek(4)
-        raf.writeIntLE((36 + dataSize).toInt())
-
-        raf.seek(40)
-        raf.writeIntLE(dataSize.toInt())
-
-        raf.close()
+        raf.use {
+            it.seek(4)
+            it.writeIntLE((36 + dataSize).toInt())
+            it.seek(40)
+            it.writeIntLE(dataSize.toInt())
+        }
+        check(pending.renameTo(file)) { "Failed to finish WAV recording" }
     }
 
     private fun writeHeader() {
