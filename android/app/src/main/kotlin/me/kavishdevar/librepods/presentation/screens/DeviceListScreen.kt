@@ -157,7 +157,9 @@ fun DeviceListScreen(
             Spacer(modifier = Modifier.height(topPadding))
 
             devices.forEach { (macAddress, device) ->
-                val connectionState by device.connectionState.collectAsState()
+                val state by device.connectionState.collectAsState()
+                val pending = device is AppleDevice && device.manualConnectPending.collectAsState().value
+                val connectionState = if (pending && state != ConnectionState.CONNECTED) ConnectionState.CONNECTING else state
                 val deviceState by device.state.collectAsState()
                 val deviceMetadata by device.metadata.collectAsState()
 
@@ -364,7 +366,7 @@ fun DeviceListScreen(
                             Box(
                                 modifier = Modifier
                                     .size(72.dp)
-                                    .pointerInput(Unit) {
+                                    .pointerInput(device, connectionState) {
                                         detectTapGestures(
                                             onPress = {
                                                 pressed = true
@@ -375,7 +377,8 @@ fun DeviceListScreen(
                                                 CoroutineScope(Dispatchers.IO).launch {
                                                     when (connectionState) {
                                                         ConnectionState.CONNECTED -> device.disconnect()
-                                                        ConnectionState.AVAILABLE -> device.connect()
+                                                        ConnectionState.AVAILABLE,
+                                                        ConnectionState.DISCONNECTED -> (device as? AppleDevice)?.connectManually()
                                                         else -> {}
                                                     }
                                                 }
