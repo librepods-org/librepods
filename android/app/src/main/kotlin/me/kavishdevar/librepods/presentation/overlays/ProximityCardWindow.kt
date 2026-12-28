@@ -60,7 +60,7 @@ class ProximityCardWindow(
     private var name by mutableStateOf("AirPods Pro2")
     private var batteries by mutableStateOf(emptySet<Battery>())
     private var spec by mutableStateOf(AirPodsSpecs.getSpec(AirPodsModel.AIRPODS_PRO_3))
-    private var onConnect: () -> Unit = {}
+    private var onConnect by mutableStateOf<() -> Unit>({})
     private var airPodsConnected by mutableStateOf(false)
 
     var usingAccessibilityService by mutableStateOf(false)
@@ -134,8 +134,8 @@ class ProximityCardWindow(
         name: String = this.name,
         batteries: Set<Battery> = this.batteries,
         spec: AirPodsSpec = AirPodsSpecs.getSpec(AirPodsModel.AIRPODS_PRO_3),
-        onConnect: () -> Unit = this.onConnect,
-        airPodsConnected: Boolean = this.airPodsConnected
+        onConnect: () -> Unit = {},
+        airPodsConnected: Boolean = false
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             Handler(Looper.getMainLooper()).post {
@@ -255,6 +255,7 @@ class ProximityCardWindow(
                         cardState = cardState,
                         onConnect = onConnect,
                         onClosed = {
+                            onConnect = {}
                             cleanupAndRemoveView()
                         },
                         airPodsConnected = airPodsConnected
