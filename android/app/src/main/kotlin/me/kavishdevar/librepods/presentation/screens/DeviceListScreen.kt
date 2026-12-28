@@ -70,6 +70,7 @@ import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
+import me.kavishdevar.librepods.privileged.PrivilegedClient
 import me.kavishdevar.librepods.data.app.DesignSystem
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.components.primitives.StyledIconButton
@@ -377,9 +378,9 @@ fun DeviceListScreen(
                                             onTap = {
                                                 CoroutineScope(Dispatchers.IO).launch {
                                                     when (connectionState) {
-                                                        ConnectionState.CONNECTED -> device.disconnect()
+                                                        ConnectionState.CONNECTED -> PrivilegedClient.manualConnection(device, false)
                                                         ConnectionState.AVAILABLE,
-                                                        ConnectionState.DISCONNECTED -> (device as? AppleDevice)?.connectManually()
+                                                        ConnectionState.DISCONNECTED -> PrivilegedClient.manualConnection(device, true)
                                                         else -> {}
                                                     }
                                                 }

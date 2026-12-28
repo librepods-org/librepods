@@ -29,4 +29,6 @@
 -dontwarn android.app.IActivityManager
 -dontwarn android.bluetooth.BluetoothFrameworkInitializer
 -dontwarn android.content.IContentProvider
+-dontwarn android.media.MediaFrameworkPlatformInitializer
+-dontwarn android.media.MediaServiceManager
 -dontwarn android.os.BluetoothServiceManager

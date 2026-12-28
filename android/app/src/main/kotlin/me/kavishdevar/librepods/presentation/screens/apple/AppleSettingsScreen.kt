@@ -599,6 +599,11 @@ fun AppleSettingsScreen(
                 )
             }
 
+            if (deviceAddress != null) {
+                item(key = "audio_details") {
+                    BluetoothDetails(deviceAddress, BaseCapability.LISTENING_MODE in baseCapabilities)
+                }
+            }
             item(key = "spacer_about") { Spacer(modifier = Modifier.height(32.dp)) }
             item(key = "about") {
                 AboutCard(

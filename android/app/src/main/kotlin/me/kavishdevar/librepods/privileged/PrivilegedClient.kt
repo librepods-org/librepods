@@ -11,6 +11,8 @@ import android.os.RemoteException
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.Device
 import rikka.shizuku.Shizuku
 
 object PrivilegedClient : ServiceConnection {
@@ -20,6 +22,30 @@ object PrivilegedClient : ServiceConnection {
     private lateinit var preferences: SharedPreferences
     private val current = MutableStateFlow<ILibrePodsPrivilegedService?>(null)
     val service = current.asStateFlow()
+
+    // Called only for explicit taps. Never take over an automatic reconnect.
+    suspend fun manualConnection(device: Device<*, *, *>, connect: Boolean) {
+        fun send() = request { it.requestConnection(device.macAddress.value, connect) } == true
+        when {
+            connect -> (device as? AppleDevice)?.connectManually(if (service.value != null) ::send else null)
+            device is AppleDevice && service.value != null && !device.hasBluetoothAssociation() -> {
+                if (send()) device.disconnect(disconnectBluetooth = false)
+            }
+            else -> device.disconnect()
+        }
+    }
+
+    internal inline fun <T> request(block: (ILibrePodsPrivilegedService) -> T): T? {
+        val remote = service.value ?: return null
+        return try {
+            block(remote)
+        } catch (_: RemoteException) {
+            null
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Bluetooth request failed", e)
+            null
+        }
+    }
 
     private var args: Shizuku.UserServiceArgs? = null
     private var binding = false

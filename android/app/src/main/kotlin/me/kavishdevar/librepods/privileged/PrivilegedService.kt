@@ -42,6 +42,44 @@ class PrivilegedService private constructor(
         return valid && bluetooth.setMetadata(address, key, value.toByteArray())
     }
 
+    override fun setMediaActive(address: String, active: Boolean): Boolean {
+        checkCaller()
+        return bluetooth.setMediaActive(address, active)
+    }
+
+    private val player by lazy { EarPlayback(bluetooth.context) }
+
+    override fun pausePlayer(address: String): Boolean {
+        checkCaller()
+        return bluetooth.isMediaActive(address) && player.pause(address)
+    }
+
+    override fun resumePlayer(address: String): Boolean {
+        checkCaller()
+        return bluetooth.isMediaActive(address) && player.resume(address)
+    }
+
+    override fun requestConnection(address: String, connect: Boolean): Boolean {
+        checkCaller()
+        return bluetooth.requestConnection(address, connect)
+    }
+
+    override fun audioStatus(address: String): String {
+        checkCaller()
+        return bluetooth.audioStatus(address)
+    }
+
+    private fun controls(address: String, enabled: Boolean? = null): Int {
+        checkCaller()
+        val uri = ListeningSlice.uri(address)
+        return bluetooth.controls(address, uri.toString().toByteArray(), enabled)
+    }
+
+    override fun getControls(address: String) = controls(address)
+
+    override fun setControls(address: String, enabled: Boolean) =
+        controls(address, enabled) == if (enabled) 1 else 0
+
     override fun destroy() {
         if (Binder.getCallingUid() != Process.SHELL_UID) checkCaller()
         exitProcess(0)

@@ -14,7 +14,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.util.Log
-import androidx.annotation.RequiresApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -216,24 +215,28 @@ class AppleDevice(
         }
     }
 
-    suspend fun connectManually() {
+    fun hasBluetoothAssociation(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return false
+        val manager = context.getSystemService(CompanionDeviceManager::class.java)
+        return manager?.myAssociations?.any {
+            it.deviceMacAddress?.toString().equals(macAddress.value, true)
+        } == true
+    }
+
+    suspend fun connectManually(fallback: (() -> Boolean)? = null) {
         if (!_manualConnectPending.compareAndSet(false, true)) return
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            val request = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN && hasBluetoothAssociation()) {
+                { bluetoothDevice.connect() == BluetoothStatusCodes.SUCCESS }
+            } else fallback
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                bluetoothDevice.isConnected(BluetoothDevice.TRANSPORT_BREDR)) {
                 // An existing link won't emit another ACL_CONNECTED, even if an audio profile is missing.
-                val connected = bluetoothDevice.isConnected(BluetoothDevice.TRANSPORT_BREDR)
-                if (connected) connect()
-
-                val manager = context.getSystemService(CompanionDeviceManager::class.java)
-                val associated = manager?.myAssociations?.any {
-                    it.deviceMacAddress?.toString().equals(macAddress.value, true)
-                } == true
-                if (connected) {
-                    if (associated) bluetoothDevice.connect()
-                    return
-                }
-                if (associated && requestBluetoothConnection()) return
+                connect()
+                request?.invoke()
+                return
             }
+            if (request != null && requestBluetoothConnection(request)) return
             if (connectionState.value == ConnectionState.AVAILABLE) connect()
         } catch (e: SecurityException) {
             Log.w(TAG, "Bluetooth control unavailable", e)
@@ -242,8 +245,7 @@ class AppleDevice(
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
-    private suspend fun requestBluetoothConnection(): Boolean {
+    private suspend fun requestBluetoothConnection(request: () -> Boolean): Boolean {
         val finished = CompletableDeferred<Unit>()
         val receiver = object : BroadcastReceiver() {
             // Calls and media can give up several seconds apart.
@@ -266,7 +268,7 @@ class AppleDevice(
         }
         context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
         try {
-            if (bluetoothDevice.connect() != BluetoothStatusCodes.SUCCESS) return false
+            if (!request()) return false
             // The ACL receiver starts AACP. Bound cleanup if Android drops a broadcast.
             withTimeoutOrNull(30.seconds) { finished.await() }
             return true

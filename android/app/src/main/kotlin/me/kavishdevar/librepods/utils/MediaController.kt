@@ -32,6 +32,8 @@ import android.util.Log
 import android.view.KeyEvent
 import kotlin.io.encoding.ExperimentalEncodingApi
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.privileged.ILibrePodsPrivilegedService
+import me.kavishdevar.librepods.privileged.PrivilegedClient
 
 // TODO: fragile play/pause, don't refactor unless needed. userPlayedMedia and iPaused etc. probably should not be here
 object MediaController {
@@ -39,6 +41,7 @@ object MediaController {
     private lateinit var audioManager: AudioManager
     private var iPausedTheMedia = false
     private var pausedBy: Pair<MacAddress, Int>? = null
+    private var earPlayer: ILibrePodsPrivilegedService? = null
     private var pauseObserved = false
 
     @Synchronized
@@ -48,6 +51,7 @@ object MediaController {
     fun forgetPause(address: MacAddress) {
         if (pausedBy?.first != address) return
         pausedBy = null
+        earPlayer = null
         iPausedTheMedia = false
     }
 
@@ -304,10 +308,19 @@ object MediaController {
     fun sendPause(force: Boolean = false, source: Pair<MacAddress, Int>? = null) {
         Log.d("MediaController", "Sending pause with iPausedTheMedia: $iPausedTheMedia, userPlayedTheMedia: $userPlayedTheMedia, isMusicActive: ${audioManager.isMusicActive}, force: $force")
         if ((audioManager.isMusicActive) && (!userPlayedTheMedia || force)) {
+            val player = if (source != null) PrivilegedClient.service.value else null
+            if (player != null && source != null) {
+                if (!isMediaRoutedTo(source.first)) return
+                val paused = PrivilegedClient.request { it === player && it.pausePlayer(source.first.value) }
+                if (paused != true) return
+            }
+            earPlayer = player
             pausedBy = source
             pauseObserved = false
             iPausedTheMedia = true
             userPlayedTheMedia = false
+            lastSelfActionAt = SystemClock.uptimeMillis()
+            if (player != null) return
             audioManager.dispatchMediaKeyEvent(
                 KeyEvent(
                     KeyEvent.ACTION_DOWN,
@@ -320,7 +333,6 @@ object MediaController {
                     KeyEvent.KEYCODE_MEDIA_PAUSE
                 )
             )
-            lastSelfActionAt = SystemClock.uptimeMillis()
         }
     }
 
@@ -334,6 +346,8 @@ object MediaController {
             lastPlayTime = SystemClock.uptimeMillis()
         }
         if (iPausedTheMedia || force) { // very creative, ik. thanks.
+            val player = earPlayer
+            earPlayer = null
             pausedBy = null
             iPausedTheMedia = false
             if (source != null && !force && audioManager.isMusicActive) {
@@ -341,6 +355,14 @@ object MediaController {
             }
             Log.d("MediaController", "Sending play and setting userPlayedTheMedia to false")
             userPlayedTheMedia = false
+            if (player != null && source != null) {
+                // Never send a global key if the player changed or the bridge went away.
+                val resumed = isMediaRoutedTo(source.first) && PrivilegedClient.request {
+                    it === player && it.resumePlayer(source.first.value)
+                } == true
+                if (resumed) lastSelfActionAt = SystemClock.uptimeMillis()
+                return
+            }
             audioManager.dispatchMediaKeyEvent(
                 KeyEvent(
                     KeyEvent.ACTION_DOWN,

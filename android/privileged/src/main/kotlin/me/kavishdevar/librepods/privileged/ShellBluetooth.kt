@@ -3,11 +3,17 @@ package me.kavishdevar.librepods.privileged
 import android.app.ActivityManager
 import android.app.ActivityThread
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothCodecConfig
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothFrameworkInitializer
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.AttributionSource
 import android.content.Context
+import android.media.MediaFrameworkPlatformInitializer
+import android.media.MediaServiceManager
 import android.os.Binder
 import android.os.BluetoothServiceManager
 import android.os.Bundle
@@ -25,6 +31,9 @@ class ShellBluetooth {
         // app_process skips ActivityThread.main(), including Bluetooth module setup.
         if (BluetoothFrameworkInitializer.getBluetoothServiceManager() == null) {
             BluetoothFrameworkInitializer.setBluetoothServiceManager(BluetoothServiceManager())
+        }
+        if (MediaFrameworkPlatformInitializer.getMediaServiceManager() == null) {
+            MediaFrameworkPlatformInitializer.setMediaServiceManager(MediaServiceManager())
         }
         val thread = ActivityThread.currentActivityThread() ?: ActivityThread.systemMain()
         val system: Context = thread.systemContext
@@ -52,5 +61,89 @@ class ShellBluetooth {
         val device = adapter.getRemoteDevice(address)
         if (device.bondState != BluetoothDevice.BOND_BONDED) return false
         return device.getMetadata(key)?.contentEquals(value) == true || device.setMetadata(key, value)
+    }
+
+    // Leave Fast Pair fields alone. Only manage this app's enhanced Settings link.
+    @Synchronized
+    fun controls(address: String, expected: ByteArray, enable: Boolean? = null): Int {
+        val device = adapter.getRemoteDevice(address)
+        if (device.bondState != BluetoothDevice.BOND_BONDED || !device.isConnected) return -1
+        val key = BluetoothDevice.METADATA_ENHANCED_SETTINGS_UI_URI
+        fun read(): Int {
+            val value = device.getMetadata(key)
+            return when {
+                value == null && device.getMetadata(BluetoothDevice.METADATA_MAIN_ICON) == null -> -1
+                value == null || value.isEmpty() -> 0
+                value.contentEquals(expected) -> 1
+                else -> -1
+            }
+        }
+        val before = read()
+        if (enable == null || before < 0 || (before == 1) == enable) return before
+        if (!device.setMetadata(key, if (enable) expected else byteArrayOf())) return -1
+        return read()
+    }
+
+    fun requestConnection(address: String, connect: Boolean): Boolean {
+        val device = adapter.getRemoteDevice(address)
+        if (device.bondState != BluetoothDevice.BOND_BONDED) return false
+        val result = if (connect) device.connect() else device.disconnect()
+        return result == BluetoothStatusCodes.SUCCESS
+    }
+
+    fun isMediaActive(address: String): Boolean =
+        adapter.getActiveDevices(BluetoothProfile.A2DP).filterNotNull().singleOrNull() == adapter.getRemoteDevice(address)
+
+    // Load these proxies only when diagnostics are requested.
+    private val profiles by lazy {
+        val connected = java.util.concurrent.ConcurrentHashMap<Int, BluetoothProfile>()
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                connected[profile] = proxy
+            }
+
+            override fun onServiceDisconnected(profile: Int) {
+                connected.remove(profile)
+            }
+        }
+        adapter.getProfileProxy(context, listener, BluetoothProfile.A2DP)
+        adapter.getProfileProxy(context, listener, BluetoothProfile.HEADSET)
+        connected
+    }
+
+    fun audioStatus(address: String): String {
+        val device = adapter.getRemoteDevice(address)
+        fun status(profile: Int) = when (profiles[profile]?.getConnectionState(device)) {
+            BluetoothProfile.STATE_CONNECTED -> "✓"
+            BluetoothProfile.STATE_DISCONNECTED -> "–"
+            null -> "?"
+            else -> "…"
+        }
+        val a2dp = profiles[BluetoothProfile.A2DP] as? BluetoothA2dp
+        val state = "A2DP ${status(BluetoothProfile.A2DP)}   HFP ${status(BluetoothProfile.HEADSET)}"
+        if (a2dp?.getConnectionState(device) != BluetoothProfile.STATE_CONNECTED) return state
+        val codec = a2dp.getCodecStatus(device)?.codecConfig ?: return state
+        val hz = when (codec.sampleRate) {
+            BluetoothCodecConfig.SAMPLE_RATE_44100 -> 44100
+            BluetoothCodecConfig.SAMPLE_RATE_48000 -> 48000
+            BluetoothCodecConfig.SAMPLE_RATE_88200 -> 88200
+            BluetoothCodecConfig.SAMPLE_RATE_96000 -> 96000
+            else -> null
+        }
+        return "$state · ${BluetoothCodecConfig.getCodecName(codec.codecType)}" + (hz?.let { " · $it Hz" } ?: "")
+    }
+
+    fun setMediaActive(address: String, active: Boolean): Boolean {
+        val device = adapter.getRemoteDevice(address)
+        if (device.bondState != BluetoothDevice.BOND_BONDED || !device.isConnected) return false
+        // Android may also clear an LE or hearing-aid route when switching A2DP.
+        if (adapter.getActiveDevices(BluetoothProfile.LE_AUDIO).filterNotNull().isNotEmpty() ||
+            adapter.getActiveDevices(BluetoothProfile.HEARING_AID).filterNotNull().isNotEmpty()) return false
+        val current = adapter.getActiveDevices(BluetoothProfile.A2DP).filterNotNull()
+        return if (active) {
+            current.isEmpty() && adapter.setActiveDevice(device, BluetoothAdapter.ACTIVE_DEVICE_AUDIO)
+        } else {
+            current.singleOrNull() == device && adapter.removeActiveDevice(BluetoothAdapter.ACTIVE_DEVICE_AUDIO)
+        }
     }
 }
