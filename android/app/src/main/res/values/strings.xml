@@ -6,6 +6,9 @@
     <string name="app_description">Liberate your AirPods from Apple\'s ecosystem.</string>
     <string name="app_widget_description">See your AirPods battery status right from your home screen!</string>
     <string name="accessibility">Accessibility</string>
+    <string name="bluetooth_metadata">AirPods in Bluetooth settings</string>
+    <string name="bluetooth_service_unavailable">Start Shizuku in ADB mode and try again, or start the service from your computer.</string>
+    <string name="bluetooth_metadata_description">Show AirPods icons and battery levels in Android settings. Start Shizuku or connect via ADB. Android may keep the last values after you turn this off.</string>
     <string name="tone_volume">Tone Volume</string>
     <string name="tone_volume_description">Adjust the tone volume of sound effects played by AirPods.</string>
     <string name="tone_volume_above_recommended_description">Adjust the tone volume of sound effects played by AirPods. Sounds played are now louder than the recommended default volume.</string>
