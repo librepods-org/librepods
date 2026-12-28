@@ -653,7 +653,7 @@ class LibrePodsService: Service() {
                                     state.battery.find { it.component == BatteryComponent.RIGHT }?.status == BatteryStatus.CHARGING ||
                                     state.battery.find { it.component == BatteryComponent.RIGHT }?.status == BatteryStatus.OPTIMIZED_CHARGING
 
-                                if (state.componentState.all { it.status == ComponentStatus.IN_CASE } || (leftInCase && rightInCase)) {
+                                if (leftInCase && rightInCase) {
                                     proximityCardWindow.show(
                                         name = device.metadata.value.name,
                                         batteries = state.battery,

@@ -217,6 +217,8 @@ fun ProximityCardContent(
                             contentDescription = stringResource(R.string.hide_prox_card),
                             tint = textColor,
                             modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = (-24).dp, y = 24.dp)
                                 .clickable(
                                     onClick = {
                                         coroutineScope.launch {
@@ -225,8 +227,6 @@ fun ProximityCardContent(
                                         }
                                     }
                                 )
-                                .align(Alignment.TopEnd)
-                                .offset(x = (-24).dp, y = 24.dp)
                                 .size(32.dp)
                                 .clip(CircleShape)
                                 .background(textColor.copy(alpha = 0.2f))
