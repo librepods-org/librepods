@@ -10,18 +10,12 @@ data class MicrophoneFrame(
 ) {
     companion object {
         fun parsePacket(packet: ByteArray): List<MicrophoneFrame> {
-            if (packet.size < 22) {
-                throw IllegalArgumentException("Microphone packet too short")
-            }
+            require(packet.size >= 8) { "Microphone packet too short" }
+            require(packet[4] == MessageOpcode.MICROPHONE_STREAM.value) { "Not a microphone packet" }
 
-            if (packet[4] != MessageOpcode.MICROPHONE_STREAM.value) {
-                throw IllegalArgumentException("Not a microphoneState packet")
-            }
-
-
-            if (packet[6] != 0x01.toByte() || packet[7] != 0x00.toByte()) {
-                return emptyList()
-            }
+            // START and STOP replies do not contain the audio header.
+            if (packet[6] != 0x01.toByte() || packet[7] != 0x00.toByte()) return emptyList()
+            require(packet.size >= 22) { "Microphone audio header too short" }
 
             val frames = mutableListOf<MicrophoneFrame>()
 

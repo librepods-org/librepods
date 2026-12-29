@@ -17,7 +17,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
@@ -36,6 +40,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +60,6 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.bluetooth.ble.BLEManager
 import me.kavishdevar.librepods.core.data.apple.AccessoryState
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
-import me.kavishdevar.librepods.core.data.recording.Recording
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleSettings
@@ -101,10 +105,6 @@ class LibrePodsService: Service() {
 
     val irkMap = mutableMapOf<MacAddress, ByteArray>()
     val encKeyMap = mutableMapOf<MacAddress, ByteArray>()
-
-    private val eldDecoder = EldDecoder()
-
-    private val wavWriters = mutableMapOf<Recording, WavWriter>()
 
     private val appleRepository by lazy {
         (application as LibrePodsApplication).appleRepository
@@ -862,30 +862,6 @@ class LibrePodsService: Service() {
                             )
                         }
                     }
-
-                    state.recordingState != previousState.recordingState -> {
-                        Log.i(
-                            TAG,
-                            "recording state changed for device ${device.macAddress.toRedactedString()}"
-                        )
-                        Log.d(TAG, "recording state: ${state.recordingState}")
-                        if (previousState.recordingState.isRecording && !state.recordingState.isRecording) {
-                            previousState.recordingState.recording?.let { recording ->
-                                wavWriters[recording]?.close()
-                            }
-                        } else if (!previousState.recordingState.isRecording && state.recordingState.isRecording) {
-                            state.recordingState.recording?.let { recording ->
-                                try {
-                                    val wavWriter = WavWriter(recording.file)
-                                    wavWriters[recording] = wavWriter
-                                } catch (e: Exception) {
-                                    Log.e(TAG, "Failed to create WavWriter for recording: ${recording.file}", e)
-                                }
-                            }
-                        } else {
-                            Log.w(TAG, "Recording state changed but no action taken. previous: ${previousState.recordingState}, current: ${state.recordingState}")
-                        }
-                    }
                 }
                 previousState = state
             }
@@ -932,26 +908,75 @@ class LibrePodsService: Service() {
         }
     }
 
+    // Keeping A2DP streaming avoids gaps in the AirPods' microphone timestamps.
+    private fun keepA2dpActive(device: AppleDevice): AudioTrack? {
+        var track: AudioTrack? = null
+        try {
+            val audio = getSystemService(AudioManager::class.java) ?: return null
+            val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+            if (audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive) return null
+            val output = audio.getAudioDevicesForAttributes(media).singleOrNull() ?: return null
+            if (output.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                !output.address.equals(device.macAddress.value, ignoreCase = true)) return null
+
+            val silence = ShortArray(4800)
+            track = AudioTrack.Builder()
+                .setAudioAttributes(media)
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(silence.size * 2)
+                .build()
+            check(track.write(silence, 0, silence.size) == silence.size)
+            check(track.setLoopPoints(0, silence.size, -1) == AudioTrack.SUCCESS)
+            track.play()
+            return track
+        } catch (e: RuntimeException) {
+            track?.release()
+            Log.w(TAG, "Could not keep A2DP active during recording", e)
+            return null
+        }
+    }
+
     fun observeAppleMicrophoneFrames(device: AppleDevice) {
         serviceCoroutineScope.launch {
-            device.microphoneFrames.collect { frame ->
-                val state = device.state.value
-
-                if (state.recordingState.isRecording) {
-                    eldDecoder.decode(
-                        accessUnit = frame.accessUnit
-                    ) { pcm ->
-                        wavWriters[state.recordingState.recording]?.write(pcm)
-
-                        device.updateMicrophoneState {
-                            it.copy(
-                                isActive = true,
-                                packetsReceived = it.packetsReceived + 1,
-                                durationMs = it.durationMs + 30,
-                                level = calculateLevel(pcm)
-                            )
+            device.recordingSessions.collect { session ->
+                val recording = session.recording
+                var samples = 0L
+                var packets = 0L
+                val keepAlive = keepA2dpActive(device)
+                try {
+                    WavWriter(recording.file, sampleRate = EldDecoder.SAMPLE_RATE).use { writer ->
+                        EldDecoder { pcm ->
+                            writer.write(pcm)
+                            samples += pcm.size / 2
+                            packets++
+                            // Keep waveform updates off the per-frame hot path.
+                            if (packets == 1L || packets % 4 == 0L) {
+                                val level = calculateLevel(pcm)
+                                device.updateMicrophoneState(recording) {
+                                    it.copy(
+                                        isActive = true,
+                                        packetsReceived = packets,
+                                        durationMs = samples * 1000 / EldDecoder.SAMPLE_RATE,
+                                        level = level
+                                    )
+                                }
+                            }
+                        }.use { decoder ->
+                            session.frames.collect { decoder.decode(it.accessUnit) }
+                            decoder.finish()
                         }
                     }
+                    Log.d(TAG, "Recording finished: $packets PCM buffers, $samples samples")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Microphone recording failed", e)
+                } finally {
+                    keepAlive?.release()
+                    device.stopRecording(recording)
                 }
             }
         }
