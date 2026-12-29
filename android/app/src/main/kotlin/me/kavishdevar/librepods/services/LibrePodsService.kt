@@ -17,7 +17,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
@@ -904,12 +908,44 @@ class LibrePodsService: Service() {
         }
     }
 
+    // Keeping A2DP streaming avoids gaps in the AirPods' microphone timestamps.
+    private fun keepA2dpActive(device: AppleDevice): AudioTrack? {
+        var track: AudioTrack? = null
+        try {
+            val audio = getSystemService(AudioManager::class.java) ?: return null
+            val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+            if (audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive) return null
+            val output = audio.getAudioDevicesForAttributes(media).singleOrNull() ?: return null
+            if (output.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                !output.address.equals(device.macAddress.value, ignoreCase = true)) return null
+
+            val silence = ShortArray(4800)
+            track = AudioTrack.Builder()
+                .setAudioAttributes(media)
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(silence.size * 2)
+                .build()
+            check(track.write(silence, 0, silence.size) == silence.size)
+            check(track.setLoopPoints(0, silence.size, -1) == AudioTrack.SUCCESS)
+            track.play()
+            return track
+        } catch (e: RuntimeException) {
+            track?.release()
+            Log.w(TAG, "Could not keep A2DP active during recording", e)
+            return null
+        }
+    }
+
     fun observeAppleMicrophoneFrames(device: AppleDevice) {
         serviceCoroutineScope.launch {
             device.recordingSessions.collect { session ->
                 val recording = session.recording
                 var samples = 0L
                 var packets = 0L
+                val keepAlive = keepA2dpActive(device)
                 try {
                     WavWriter(recording.file, sampleRate = EldDecoder.SAMPLE_RATE).use { writer ->
                         EldDecoder { pcm ->
@@ -939,6 +975,7 @@ class LibrePodsService: Service() {
                 } catch (e: Exception) {
                     Log.e(TAG, "Microphone recording failed", e)
                 } finally {
+                    keepAlive?.release()
                     device.stopRecording(recording)
                 }
             }
