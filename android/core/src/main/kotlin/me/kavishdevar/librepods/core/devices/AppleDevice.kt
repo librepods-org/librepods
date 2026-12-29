@@ -368,7 +368,7 @@ class AppleDevice(
         aacp.setCustomEq(_state.value.customEq.copy(low = low, mid = mid, high = high))
     }
 
-    // AACPManager sets hrmActive true when a valid reading is received
+    @Synchronized
     fun startHr(): Boolean {
         val success = aacp.setSensorServiceReportInterval(
             sensorServiceType = if (metadata.value.version3.ifBlank { "8" }.first().digitToInt() >= 9) SensorServiceType.HEARTRATE_COMMAND else SensorServiceType.HEARTRATE,
@@ -377,12 +377,15 @@ class AppleDevice(
         if (success) {
             _state.update {
                 it.copy(
-                    hrmState = BuddyState.WAITING
+                    hrmState = BuddyState.WAITING,
+                    currentHeartRate = null
                 )
             }
         }
         return success
     }
+
+    @Synchronized
     fun stopHr(): Boolean {
         val success = aacp.setSensorServiceReportInterval(
             sensorServiceType = if (metadata.value.version3.ifBlank { "8" }.first().digitToInt() >= 9) SensorServiceType.HEARTRATE_COMMAND else SensorServiceType.HEARTRATE,

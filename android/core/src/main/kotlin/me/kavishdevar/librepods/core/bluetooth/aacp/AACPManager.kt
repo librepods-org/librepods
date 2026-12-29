@@ -75,6 +75,7 @@ class AACPManager(private val device: AppleDevice) {
     private var socket: BluetoothSocket? = null
 
     private val rtBuddyManager = RTBuddyManager(::sendPacket)
+    private var heartRateStream = 0
 
     private suspend fun sendDelayedInitPackets() {
         socket?.let {
@@ -1037,6 +1038,7 @@ class AACPManager(private val device: AppleDevice) {
         }
         Log.i(TAG, "disconnected")
         socket = null
+        heartRateStream = 0
         device.updateState {
             it.copy(
                 battery = it.battery.map { battery ->
@@ -1150,6 +1152,18 @@ class AACPManager(private val device: AppleDevice) {
     }
 
     private fun handleSensorData(data: SensorDataWX) {
+        // The new primary announces its services but doesn't inherit the report interval.
+        if (data.logType != 0 && data.sensorDescriptorList.any { it.service == SensorServiceType.HEARTRATEv2 }) {
+            val previous = heartRateStream
+            heartRateStream = data.logType
+            if (previous != 0 && previous != data.logType) synchronized(device) {
+                if (device.state.value.hrmState != BuddyState.INACTIVE) device.startHr()
+            }
+        }
+        if (heartRateStream == 0 && data.startAck.service == SensorServiceType.HEARTRATEv2) {
+            heartRateStream = data.logType
+        }
+
         if (data.hasCommand()) {
             when (data.command.service) {
                 SensorServiceType.ACTIVITY,
@@ -1174,6 +1188,10 @@ class AACPManager(private val device: AppleDevice) {
                     if (payload.size != 18) {
                         Log.w(TAG, "Unexpected heart rate payload size: ${payload.size}")
                         return
+                    }
+                    if (data.command.service == SensorServiceType.HEARTRATEv2 && data.logType != 0) {
+                        if (heartRateStream == 0) heartRateStream = data.logType
+                        if (heartRateStream != data.logType) return
                     }
                     if (payload[17].toInt() != 0) return
 
