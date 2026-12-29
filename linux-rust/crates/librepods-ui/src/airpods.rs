@@ -15,6 +15,14 @@ use std::rc::Rc;
 pub type SendCmdFn = Rc<dyn Fn(String, ControlCommandIdentifiers, Vec<u8>)>;
 pub type SendDebouncedFn = Rc<dyn Fn(String, ControlCommandIdentifiers, Vec<u8>)>;
 pub type RenameFn = Rc<dyn Fn(String, String)>;
+pub type RemoveFn = Rc<dyn Fn(String)>;
+
+pub struct AirPodsCallbacks {
+    pub on_send: SendCmdFn,
+    pub on_debounced: SendDebouncedFn,
+    pub on_rename: RenameFn,
+    pub on_remove: RemoveFn,
+}
 
 pub struct AirPodsView {
     pub widget: gtk::Box,
@@ -38,6 +46,8 @@ pub struct AirPodsView {
     left_hold_selector: LinkedSelector<ClickHoldAction>,
     right_hold_selector: LinkedSelector<ClickHoldAction>,
     cycle_chips: Vec<(AirPodsNoiseControlMode, gtk::ToggleButton)>,
+    timing_group: adw::PreferencesGroup,
+    press_speed_row: adw::ActionRow,
     hold_duration_row: adw::ActionRow,
     press_speed_selector: LinkedSelector<IntervalSpeed>,
     hold_duration_selector: LinkedSelector<IntervalSpeed>,
@@ -73,10 +83,14 @@ impl AirPodsView {
         device_data: Option<&DeviceData>,
         initial: &AirPodsState,
         toast_overlay: &adw::ToastOverlay,
-        on_send: SendCmdFn,
-        on_debounced: SendDebouncedFn,
-        on_rename: RenameFn,
+        callbacks: AirPodsCallbacks,
     ) -> Self {
+        let AirPodsCallbacks {
+            on_send,
+            on_debounced,
+            on_rename,
+            on_remove,
+        } = callbacks;
         let syncing = Rc::new(Cell::new(false));
         let state = Rc::new(RefCell::new(initial.clone()));
         let initial_model = device_data.and_then(|d| match &d.information {
@@ -583,6 +597,12 @@ impl AirPodsView {
             move |enabled| {
                 let enrolled = state_ha.borrow().hearing_aid_enrolled;
                 let b = if enabled { 0x01 } else { 0x02 };
+                // Send HearingAssistConfig before HearingAid so hearing_aid_active() updates cleanly.
+                on_send_ha(
+                    mac_ha.clone(),
+                    ControlCommandIdentifiers::HearingAssistConfig,
+                    vec![b],
+                );
                 on_send_ha(
                     mac_ha.clone(),
                     ControlCommandIdentifiers::HearingAid,
@@ -669,8 +689,24 @@ impl AirPodsView {
         details_group.add(&fw_row);
         details_group.add(&sw_row);
 
+        let remove_group = adw::PreferencesGroup::new();
+        let remove_row = adw::ActionRow::builder()
+            .title("Remove Device")
+            .subtitle("Forget this device from LibrePods.")
+            .build();
+        let remove_btn = gtk::Button::with_label("Remove");
+        remove_btn.add_css_class("destructive-action");
+        remove_btn.set_valign(gtk::Align::Center);
+        let mac_remove = mac.clone();
+        remove_btn.connect_clicked(move |_| {
+            on_remove(mac_remove.clone());
+        });
+        remove_row.add_suffix(&remove_btn);
+        remove_group.add(&remove_row);
+
         info_page.append(&rename_group);
         info_page.append(&details_group);
+        info_page.append(&remove_group);
         let page_info = stack.add_titled(&wrap_page(&info_page), Some("info"), "Device Info");
         page_info.set_icon_name(Some("dialog-information-symbolic"));
 
@@ -701,6 +737,8 @@ impl AirPodsView {
             left_hold_selector,
             right_hold_selector,
             cycle_chips,
+            timing_group,
+            press_speed_row,
             hold_duration_row,
             press_speed_selector,
             hold_duration_selector,
@@ -770,10 +808,13 @@ impl AirPodsView {
 
         // Controls tab
         self.hold_group.set_visible(c.press_and_hold);
-        self.hold_duration_row
-            .set_visible(c.press_and_hold || c.stem_controls);
+        let has_press_speed = c.press_and_hold || c.stem_controls;
+        self.press_speed_row.set_visible(has_press_speed);
+        self.hold_duration_row.set_visible(c.press_and_hold);
         self.volume_swipe_row.set_visible(c.swipe_for_volume);
         self.volume_swipe_speed_row.set_visible(c.swipe_for_volume);
+        self.timing_group
+            .set_visible(has_press_speed || c.swipe_for_volume);
 
         // Calls & Connection tab
         self.call_row.set_visible(c.stem_controls);

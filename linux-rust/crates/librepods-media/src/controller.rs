@@ -642,11 +642,14 @@ impl MediaController {
                 .await;
         }
 
-        if state.connected_device_mac.is_empty() || state.device_index.is_none() {
+        let Some(device_index) = state.device_index else {
+            warn!("Connected device MAC or index is empty, cannot deactivate A2DP profile");
+            return;
+        };
+        if state.connected_device_mac.is_empty() {
             warn!("Connected device MAC or index is empty, cannot deactivate A2DP profile");
             return;
         }
-        let device_index = state.device_index.unwrap();
         drop(state);
 
         info!("Deactivating A2DP profile for AirPods by setting to off");

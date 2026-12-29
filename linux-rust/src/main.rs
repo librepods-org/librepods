@@ -158,6 +158,8 @@ async fn async_main(
             battery_c: None,
             battery_c_status: None,
             connected: false,
+            supports_listening_mode: false,
+            supports_conversation_awareness: false,
             listening_mode: None,
             allow_off_option: None,
             text_mode: app_settings.tray_text_mode,

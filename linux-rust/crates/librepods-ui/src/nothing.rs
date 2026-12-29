@@ -20,6 +20,7 @@ impl NothingView {
         state: &NothingState,
         toast_overlay: &adw::ToastOverlay,
         on_anc: Rc<dyn Fn(String, NothingAncMode)>,
+        on_remove: Rc<dyn Fn(String)>,
     ) -> Self {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 18);
         content.set_margin_top(24);
@@ -91,9 +92,25 @@ impl NothingView {
         info_group.add(&serial_row);
         info_group.add(&fw_row);
 
+        let remove_group = adw::PreferencesGroup::new();
+        let remove_row = adw::ActionRow::builder()
+            .title("Remove Device")
+            .subtitle("Forget this device from LibrePods.")
+            .build();
+        let remove_btn = gtk::Button::with_label("Remove");
+        remove_btn.add_css_class("destructive-action");
+        remove_btn.set_valign(gtk::Align::Center);
+        let mac_remove = mac.clone();
+        remove_btn.connect_clicked(move |_| {
+            on_remove(mac_remove.clone());
+        });
+        remove_row.add_suffix(&remove_btn);
+        remove_group.add(&remove_row);
+
         content.append(&hero);
         content.append(&anc_group);
         content.append(&info_group);
+        content.append(&remove_group);
 
         let clamp = adw::Clamp::builder()
             .maximum_size(820)

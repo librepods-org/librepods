@@ -80,9 +80,9 @@ viewswitcher button:checked {
 .nav-rail-fab {
     background-color: #3d4d70;
     color: #b4befe;
-    border-radius: 16px;
-    min-width: 48px;
-    min-height: 48px;
+    border-radius: 14px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 0;
     border: none;
 }
@@ -95,14 +95,14 @@ viewswitcher button:checked {
     background: transparent;
     border: none;
     box-shadow: none;
-    padding: 4px 2px;
-    border-radius: 12px;
+    padding: 3px 0;
+    border-radius: 10px;
 }
 
 .nav-rail-item .rail-pill {
     border-radius: 99px;
-    min-width: 56px;
-    min-height: 32px;
+    min-width: 48px;
+    min-height: 28px;
     color: #a6adc8;
     background: transparent;
 }
@@ -366,9 +366,9 @@ scale highlight {
 .nav-rail-fab {
     background-color: #dce6fd;
     color: #1e66f5;
-    border-radius: 16px;
-    min-width: 48px;
-    min-height: 48px;
+    border-radius: 14px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 0;
     border: none;
 }
@@ -381,14 +381,14 @@ scale highlight {
     background: transparent;
     border: none;
     box-shadow: none;
-    padding: 4px 2px;
-    border-radius: 12px;
+    padding: 3px 0;
+    border-radius: 10px;
 }
 
 .nav-rail-item .rail-pill {
     border-radius: 99px;
-    min-width: 56px;
-    min-height: 32px;
+    min-width: 48px;
+    min-height: 28px;
     color: #6c6f85;
     background: transparent;
 }

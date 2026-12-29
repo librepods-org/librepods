@@ -222,6 +222,7 @@ pub enum BatteryStatus {
     Charging = 1,
     NotCharging = 2,
     Disconnected = 4,
+    OptimizedCharging = 5,
 }
 
 #[repr(u8)]

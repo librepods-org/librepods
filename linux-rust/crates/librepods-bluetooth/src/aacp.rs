@@ -264,12 +264,17 @@ impl AACPManager {
                         },
                         level: payload[base_index + 2],
                         status: match payload[base_index + 3] {
+                            0x00 => BatteryStatus::NotCharging,
                             0x01 => BatteryStatus::Charging,
                             0x02 => BatteryStatus::NotCharging,
                             0x04 => BatteryStatus::Disconnected,
-                            _ => {
-                                error!("Unknown battery status: {:#04x}", payload[base_index + 3]);
-                                continue;
+                            0x05 => BatteryStatus::OptimizedCharging,
+                            other => {
+                                debug!(
+                                    "Unknown battery status {:#04x}, treating as NotCharging",
+                                    other
+                                );
+                                BatteryStatus::NotCharging
                             }
                         },
                     });
@@ -716,12 +721,17 @@ impl AACPManager {
 
     pub async fn send_rename_packet(&self, name: &str) -> Result<()> {
         let name_bytes = name.as_bytes();
-        let size = name_bytes.len();
-        let mut packet = Vec::with_capacity(6 + size);
+        let size = u8::try_from(name_bytes.len()).map_err(|_| {
+            Error::from(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Device name must be 255 bytes or fewer",
+            ))
+        })?;
+        let mut packet = Vec::with_capacity(6 + name_bytes.len());
         packet.push(opcodes::RENAME);
         packet.push(0x00);
         packet.push(0x01);
-        packet.push(size as u8);
+        packet.push(size);
         packet.push(0x00);
         packet.extend_from_slice(name_bytes);
         self.send_data_packet(&packet).await
@@ -748,11 +758,8 @@ impl AACPManager {
     ) -> Result<()> {
         let opcode = [opcodes::SMART_ROUTING, 0x00];
         let mut buffer = Vec::with_capacity(112);
-        let target_mac_bytes: Vec<u8> = target_mac_address
-            .split(':')
-            .map(|s| u8::from_str_radix(s, 16).unwrap())
-            .collect();
-        buffer.extend_from_slice(&target_mac_bytes.iter().rev().cloned().collect::<Vec<u8>>());
+        let target_mac_bytes = parse_mac_reversed(target_mac_address)?;
+        buffer.extend_from_slice(&target_mac_bytes);
 
         buffer.extend_from_slice(&[0x68, 0x00]);
         buffer.extend_from_slice(&[0x01, 0xE5, 0x4A]);
@@ -783,11 +790,8 @@ impl AACPManager {
     pub async fn send_hijack_request(&self, target_mac_address: &str) -> Result<()> {
         let opcode = [opcodes::SMART_ROUTING, 0x00];
         let mut buffer = Vec::with_capacity(106);
-        let target_mac_bytes: Vec<u8> = target_mac_address
-            .split(':')
-            .map(|s| u8::from_str_radix(s, 16).unwrap())
-            .collect();
-        buffer.extend_from_slice(&target_mac_bytes.iter().rev().cloned().collect::<Vec<u8>>());
+        let target_mac_bytes = parse_mac_reversed(target_mac_address)?;
+        buffer.extend_from_slice(&target_mac_bytes);
         buffer.extend_from_slice(&[0x62, 0x00]);
         buffer.extend_from_slice(&[0x01, 0xE5]);
         buffer.push(0x4A);
@@ -822,11 +826,8 @@ impl AACPManager {
     ) -> Result<()> {
         let opcode = [opcodes::SMART_ROUTING, 0x00];
         let mut buffer = Vec::with_capacity(138);
-        let target_mac_bytes: Vec<u8> = target_mac_address
-            .split(':')
-            .map(|s| u8::from_str_radix(s, 16).unwrap())
-            .collect();
-        buffer.extend_from_slice(&target_mac_bytes.iter().rev().cloned().collect::<Vec<u8>>());
+        let target_mac_bytes = parse_mac_reversed(target_mac_address)?;
+        buffer.extend_from_slice(&target_mac_bytes);
         buffer.extend_from_slice(&[0x82, 0x00]);
         buffer.extend_from_slice(&[0x01, 0xE5, 0x4A]);
         buffer.extend_from_slice(b"PlayingApp");
@@ -858,11 +859,8 @@ impl AACPManager {
     pub async fn send_smart_routing_show_ui(&self, target_mac_address: &str) -> Result<()> {
         let opcode = [opcodes::SMART_ROUTING, 0x00];
         let mut buffer = Vec::with_capacity(134);
-        let target_mac_bytes: Vec<u8> = target_mac_address
-            .split(':')
-            .map(|s| u8::from_str_radix(s, 16).unwrap())
-            .collect();
-        buffer.extend_from_slice(&target_mac_bytes.iter().rev().cloned().collect::<Vec<u8>>());
+        let target_mac_bytes = parse_mac_reversed(target_mac_address)?;
+        buffer.extend_from_slice(&target_mac_bytes);
         buffer.extend_from_slice(&[0x7E, 0x00]);
         buffer.extend_from_slice(&[0x01, 0xE6, 0x5B]);
         buffer.extend_from_slice(b"SmartRoutingKeyShowNearbyUI");
@@ -895,11 +893,8 @@ impl AACPManager {
     pub async fn send_hijack_reversed(&self, target_mac_address: &str) -> Result<()> {
         let opcode = [opcodes::SMART_ROUTING, 0x00];
         let mut buffer = Vec::with_capacity(97);
-        let target_mac_bytes: Vec<u8> = target_mac_address
-            .split(':')
-            .map(|s| u8::from_str_radix(s, 16).unwrap())
-            .collect();
-        buffer.extend_from_slice(&target_mac_bytes.iter().rev().cloned().collect::<Vec<u8>>());
+        let target_mac_bytes = parse_mac_reversed(target_mac_address)?;
+        buffer.extend_from_slice(&target_mac_bytes);
         buffer.extend_from_slice(&[0x59, 0x00]);
         buffer.extend_from_slice(&[0x01, 0xE3]);
         buffer.push(0x5F);
@@ -928,11 +923,8 @@ impl AACPManager {
     ) -> Result<()> {
         let opcode = [opcodes::SMART_ROUTING, 0x00];
         let mut buffer = Vec::with_capacity(86);
-        let target_mac_bytes: Vec<u8> = target_mac_address
-            .split(':')
-            .map(|s| u8::from_str_radix(s, 16).unwrap())
-            .collect();
-        buffer.extend_from_slice(&target_mac_bytes.iter().rev().cloned().collect::<Vec<u8>>());
+        let target_mac_bytes = parse_mac_reversed(target_mac_address)?;
+        buffer.extend_from_slice(&target_mac_bytes);
         buffer.extend_from_slice(&[0x4E, 0x00]);
         buffer.extend_from_slice(&[0x01, 0xE5]);
         buffer.extend_from_slice(&[0x48, 0x69]);
@@ -965,6 +957,26 @@ impl Default for AACPManager {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn parse_mac_reversed(mac: &str) -> Result<[u8; 6]> {
+    let parts: Vec<&str> = mac.split(':').collect();
+    if parts.len() != 6 {
+        return Err(Error::from(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Invalid MAC address: {}", mac),
+        )));
+    }
+    let mut out = [0u8; 6];
+    for (i, part) in parts.iter().rev().enumerate() {
+        out[i] = u8::from_str_radix(part, 16).map_err(|e| {
+            Error::from(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Invalid MAC byte '{}': {}", part, e),
+            ))
+        })?;
+    }
+    Ok(out)
 }
 
 async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
@@ -1238,5 +1250,47 @@ mod tests {
             }
             other => panic!("Unexpected event: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn parses_battery_status_zero_and_optimized_charging() {
+        let manager = AACPManager::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        manager.set_event_channel(tx).await;
+
+        let pkt = packet(
+            opcodes::BATTERY_INFO,
+            &[
+                0x00, 0x03, // count = 3
+                0x02, 0x01, 100, 0x00, 0x01, // Right: 100%, status 0x00 (AirPods 3 idle)
+                0x04, 0x01, 90, 0x05, 0x01, // Left: 90%, OptimizedCharging
+                0x08, 0x01, 0, 0x04, 0x01, // Case: Disconnected
+            ],
+        );
+        manager.receive_packet(&pkt).await;
+
+        match rx.try_recv().unwrap() {
+            AACPEvent::BatteryInfo(info) => {
+                assert_eq!(info.len(), 3);
+                assert_eq!(info[0].level, 100);
+                assert_eq!(info[0].status, BatteryStatus::NotCharging);
+                assert_eq!(info[1].level, 90);
+                assert_eq!(info[1].status, BatteryStatus::OptimizedCharging);
+                assert_eq!(info[2].status, BatteryStatus::Disconnected);
+            }
+            other => panic!("Unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_rename_and_invalid_mac() {
+        let manager = AACPManager::new();
+        let long_name = "a".repeat(256);
+        assert!(manager.send_rename_packet(&long_name).await.is_err());
+        assert!(parse_mac_reversed("not-a-mac").is_err());
+        assert_eq!(
+            parse_mac_reversed("D0:57:7E:D8:01:84").unwrap(),
+            [0x84, 0x01, 0xD8, 0x7E, 0x57, 0xD0]
+        );
     }
 }

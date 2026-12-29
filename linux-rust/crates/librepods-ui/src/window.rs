@@ -1,5 +1,7 @@
-use crate::airpods::{AirPodsView, RenameFn, SendCmdFn, SendDebouncedFn};
-use crate::components::{LinkedSelector, info_row, rail_button, short_device_label, switch_row};
+use crate::airpods::{
+    AirPodsCallbacks, AirPodsView, RemoveFn, RenameFn, SendCmdFn, SendDebouncedFn,
+};
+use crate::components::{LinkedSelector, info_row, rail_button, short_device_label};
 use crate::messages::BluetoothUIMessage;
 use crate::nothing::NothingView;
 use crate::style;
@@ -196,6 +198,11 @@ impl UiState {
             (dtype, data, dstate, st.toast_overlay.clone())
         };
 
+        let rc_remove = rc_self.clone();
+        let on_remove: RemoveFn = Rc::new(move |m| {
+            Self::remove_device(&rc_remove, &m);
+        });
+
         match (device_type, state_opt) {
             (Some(DeviceType::AirPods), Some(DeviceState::AirPods(ap_state))) => {
                 let already = rc_self.borrow().airpods_views.get(mac).cloned();
@@ -328,9 +335,12 @@ impl UiState {
                     data_opt.as_ref(),
                     &ap_state,
                     &toast_overlay,
-                    on_send,
-                    on_debounced,
-                    on_rename,
+                    AirPodsCallbacks {
+                        on_send,
+                        on_debounced,
+                        on_rename,
+                        on_remove,
+                    },
                 ));
                 let mut st = rc_self.borrow_mut();
                 st.content_stack
@@ -419,6 +429,7 @@ impl UiState {
                     &n_state,
                     &toast_overlay,
                     on_anc,
+                    on_remove,
                 ));
                 let mut st = rc_self.borrow_mut();
                 st.content_stack
@@ -426,6 +437,43 @@ impl UiState {
                 st.nothing_views.insert(mac.to_string(), view);
             }
             _ => {}
+        }
+    }
+
+    fn remove_device(rc_self: &Rc<RefCell<Self>>, mac: &str) {
+        let (removed_name, next_page, overlay) = {
+            let mut st = rc_self.borrow_mut();
+            let name = st
+                .devices_list
+                .remove(mac)
+                .map(|d| d.name)
+                .unwrap_or_else(|| mac.to_string());
+            save_devices_map(&st.devices_list);
+            st.device_states.remove(mac);
+            if let Some(view) = st.airpods_views.remove(mac) {
+                st.content_stack.remove(&view.widget);
+            }
+            if let Some(view) = st.nothing_views.remove(mac) {
+                st.content_stack.remove(&view.widget);
+            }
+            let next = if matches!(&st.active_page, ActivePage::Device(m) if m == mac) {
+                st.connected_devices
+                    .first()
+                    .cloned()
+                    .map(ActivePage::Device)
+                    .or(Some(ActivePage::None))
+            } else {
+                None
+            };
+            (name, next, st.toast_overlay.clone())
+        };
+        let toast = adw::Toast::new(&format!("Removed {}", removed_name));
+        toast.set_timeout(2);
+        overlay.add_toast(toast);
+        if let Some(p) = next_page {
+            Self::select_page(rc_self, p);
+        } else {
+            Self::rebuild_rail(rc_self);
         }
     }
 
@@ -514,7 +562,7 @@ impl UiState {
             }
             BluetoothUIMessage::DeviceDisconnected(mac) => {
                 debug!("Device disconnected: {}", mac);
-                let next_page = {
+                let (next_page, no_airpods_left, tray_handle, tokio_h) = {
                     let mut st = rc_self.borrow_mut();
                     st.connected_devices.retain(|d| d != &mac);
                     st.device_states.remove(&mac);
@@ -524,7 +572,11 @@ impl UiState {
                     if let Some(view) = st.nothing_views.remove(&mac) {
                         st.content_stack.remove(&view.widget);
                     }
-                    if matches!(&st.active_page, ActivePage::Device(m) if m == &mac) {
+                    let has_airpods = st
+                        .connected_devices
+                        .iter()
+                        .any(|m| matches!(st.device_states.get(m), Some(DeviceState::AirPods(_))));
+                    let next = if matches!(&st.active_page, ActivePage::Device(m) if m == &mac) {
                         st.connected_devices
                             .first()
                             .cloned()
@@ -532,8 +584,23 @@ impl UiState {
                             .or(Some(ActivePage::None))
                     } else {
                         None
-                    }
+                    };
+                    (
+                        next,
+                        !has_airpods,
+                        st.tray_handle.clone(),
+                        st.tokio_handle.clone(),
+                    )
                 };
+                if no_airpods_left && let Some(handle) = tray_handle {
+                    tokio_h.spawn(async move {
+                        handle
+                            .update(|tray: &mut MyTray| {
+                                tray.reset();
+                            })
+                            .await;
+                    });
+                }
                 if let Some(p) = next_page {
                     Self::select_page(rc_self, p);
                 } else {
@@ -575,10 +642,10 @@ impl UiState {
 
     fn refresh_paired_devices(rc_self: &Rc<RefCell<Self>>) {
         let handle = rc_self.borrow().tokio_handle.clone();
-        let (tx, rx) = std::sync::mpsc::channel::<HashMap<String, Address>>();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<(Address, String)>>();
         handle.spawn(async move {
-            let map = load_paired_devices().await;
-            let _ = tx.send(map);
+            let list = load_paired_devices().await;
+            let _ = tx.send(list);
         });
         let rc_cb = rc_self.clone();
         glib::timeout_add_local(Duration::from_millis(25), move || match rx.try_recv() {
@@ -600,14 +667,14 @@ impl UiState {
                 list_box.add_css_class("boxed-list");
                 list_box.set_selection_mode(gtk::SelectionMode::None);
 
-                for (name, addr) in paired {
+                for (addr, name) in paired {
                     let mac = addr.to_string();
                     if existing.contains_key(&mac) {
                         continue;
                     }
                     added_any = true;
                     let row = adw::ActionRow::builder()
-                        .title(&name)
+                        .title(glib::markup_escape_text(&name))
                         .subtitle(&mac)
                         .build();
                     let add_btn = gtk::Button::with_label("Add");
@@ -683,20 +750,22 @@ pub fn start_ui(
         root.set_vexpand(true);
         root.set_hexpand(true);
 
-        // ── Left 80px Navigation Rail ───────────────────────────────
-        let rail = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        // ── Left 76px Navigation Rail ───────────────────────────────
+        let rail = gtk::Box::new(gtk::Orientation::Vertical, 8);
         rail.add_css_class("nav-rail");
-        rail.set_size_request(80, -1);
+        rail.set_size_request(76, -1);
+        rail.set_hexpand(false);
         rail.set_margin_top(0);
         rail.set_margin_bottom(0);
 
-        let rail_inner = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        rail_inner.set_margin_top(14);
-        rail_inner.set_margin_bottom(14);
-        rail_inner.set_margin_start(6);
-        rail_inner.set_margin_end(6);
+        let rail_inner = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        rail_inner.set_margin_top(12);
+        rail_inner.set_margin_bottom(12);
+        rail_inner.set_margin_start(4);
+        rail_inner.set_margin_end(4);
         rail_inner.set_vexpand(true);
-        rail_inner.set_halign(gtk::Align::Center);
+        rail_inner.set_hexpand(false);
+        rail_inner.set_halign(gtk::Align::Fill);
 
         let add_fab = gtk::Button::from_icon_name("list-add-symbolic");
         add_fab.add_css_class("nav-rail-fab");
@@ -705,6 +774,7 @@ pub fn start_ui(
 
         let rail_devices_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
         rail_devices_box.set_vexpand(true);
+        rail_devices_box.set_halign(gtk::Align::Center);
         let rail_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
@@ -712,7 +782,10 @@ pub fn start_ui(
             .build();
 
         let rail_sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+        rail_sep.set_margin_start(8);
+        rail_sep.set_margin_end(8);
         let rail_settings_holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        rail_settings_holder.set_halign(gtk::Align::Center);
 
         rail_inner.append(&add_fab);
         rail_inner.append(&rail_scroll);
@@ -743,10 +816,15 @@ pub fn start_ui(
             .build();
         content_stack.add_named(&empty_page, Some("empty"));
 
+        let disconnected_remove_btn = gtk::Button::with_label("Remove Device");
+        disconnected_remove_btn.add_css_class("destructive-action");
+        disconnected_remove_btn.add_css_class("pill");
+        disconnected_remove_btn.set_halign(gtk::Align::Center);
         let disconnected_page = adw::StatusPage::builder()
             .icon_name("bluetooth-disabled-symbolic")
             .title("Device Disconnected")
             .description("This device is currently offline.")
+            .child(&disconnected_remove_btn)
             .build();
         content_stack.add_named(&disconnected_page, Some("disconnected"));
 
@@ -756,33 +834,26 @@ pub fn start_ui(
             .title("Appearance &amp; Tray")
             .build();
 
-        let sync_settings = Rc::new(Cell::new(false));
         let theme_row = adw::ActionRow::builder()
             .title("Theme")
             .subtitle("Switch between Catppuccin Mocha (Dark) and Latte (Light).")
             .build();
-        let tray_row = switch_row(
-            "Show Battery Percentage in Tray",
-            Some("Display numeric text in the tray icon instead of a ring gauge."),
-            app_settings.tray_text_mode,
-            sync_settings.clone(),
-            |_| {},
-        );
+        let tray_row = adw::SwitchRow::builder()
+            .title("Show Battery Percentage in Tray")
+            .subtitle("Display numeric text in the tray icon instead of a ring gauge.")
+            .active(app_settings.tray_text_mode)
+            .build();
         let autostart_sync = Rc::new(Cell::new(false));
-        let autostart_row = switch_row(
-            "Launch at Login",
-            Some("Automatically start LibrePods minimized to the tray when you sign in."),
-            is_autostart_enabled(),
-            autostart_sync.clone(),
-            |_| {},
-        );
-        let stem_row = switch_row(
-            "Stem Press Track Control",
-            Some("Double press = next track, triple press = previous track."),
-            app_settings.stem_control,
-            sync_settings.clone(),
-            |_| {},
-        );
+        let autostart_row = adw::SwitchRow::builder()
+            .title("Launch at Login")
+            .subtitle("Automatically start LibrePods minimized to the tray when you sign in.")
+            .active(is_autostart_enabled())
+            .build();
+        let stem_row = adw::SwitchRow::builder()
+            .title("Stem Press Track Control")
+            .subtitle("Double press = next track, triple press = previous track.")
+            .active(app_settings.stem_control)
+            .build();
 
         let controls_group = adw::PreferencesGroup::builder()
             .title("Input &amp; Media")
@@ -949,6 +1020,18 @@ pub fn start_ui(
             }
         });
 
+        // Wire Remove Device button on disconnected page
+        let rc_disc_rm = ui_state.clone();
+        disconnected_remove_btn.connect_clicked(move |_| {
+            let mac_opt = match &rc_disc_rm.borrow().active_page {
+                ActivePage::Device(m) => Some(m.clone()),
+                _ => None,
+            };
+            if let Some(mac) = mac_opt {
+                UiState::remove_device(&rc_disc_rm, &mac);
+            }
+        });
+
         // Wire + FAB
         let rc_fab = ui_state.clone();
         add_fab.connect_clicked(move |_| {
@@ -982,8 +1065,8 @@ pub fn start_ui(
     app.run_with_args::<&str>(&[]);
 }
 
-async fn load_paired_devices() -> HashMap<String, Address> {
-    let mut devices = HashMap::new();
+async fn load_paired_devices() -> Vec<(Address, String)> {
+    let mut devices = Vec::new();
     let Ok(session) = bluer::Session::new().await else {
         error!("Failed to open BlueZ session while listing paired devices");
         return devices;
@@ -1007,8 +1090,9 @@ async fn load_paired_devices() -> HashMap<String, Address> {
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| "Unknown".to_string());
-            devices.insert(name, addr);
+            devices.push((addr, name));
         }
     }
+    devices.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     devices
 }

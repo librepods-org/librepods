@@ -413,6 +413,34 @@ impl AirPodsCapabilities {
                 chime_volume: true,
                 hearing_aid: false,
             },
+            // AirPods 5
+            "A3531" | "A3532" | "A3533" => Self {
+                listening_mode: true,
+                conversation_awareness: true,
+                adaptive_audio: true,
+                adaptive_volume: true,
+                press_and_hold: true,
+                stem_controls: true,
+                swipe_for_volume: false,
+                sleep_detection: true,
+                case_speaker: true,
+                chime_volume: true,
+                hearing_aid: false,
+            },
+            // AirPods 5 with Wireless Charging Case
+            "A3439" | "A3440" | "A3441" => Self {
+                listening_mode: true,
+                conversation_awareness: true,
+                adaptive_audio: true,
+                adaptive_volume: true,
+                press_and_hold: true,
+                stem_controls: true,
+                swipe_for_volume: true,
+                sleep_detection: true,
+                case_speaker: true,
+                chime_volume: true,
+                hearing_aid: false,
+            },
             // AirPods Pro 1
             "A2084" | "A2083" => Self {
                 listening_mode: true,
@@ -470,6 +498,8 @@ pub fn airpods_model_name(model_number: &str) -> Option<&'static str> {
         "A2565" | "A2564" => Some("AirPods 3"),
         "A3053" | "A3050" | "A3054" => Some("AirPods 4"),
         "A3056" | "A3055" | "A3057" => Some("AirPods 4 (ANC)"),
+        "A3531" | "A3532" | "A3533" => Some("AirPods 5"),
+        "A3439" | "A3440" | "A3441" => Some("AirPods 5 (Wireless Charging Case)"),
         "A2084" | "A2083" => Some("AirPods Pro 1"),
         "A2931" | "A2699" | "A2698" => Some("AirPods Pro 2 (Lightning)"),
         "A3047" | "A3048" | "A3049" => Some("AirPods Pro 2 (USB-C)"),
@@ -566,6 +596,11 @@ impl AirPodsState {
             ControlCommandIdentifiers::AllowOffOption => {
                 if let Some(b) = first {
                     self.allow_off_mode = b == 0x01;
+                    if !self.allow_off_mode
+                        && self.noise_control_mode == AirPodsNoiseControlMode::Off
+                    {
+                        self.noise_control_mode = AirPodsNoiseControlMode::Transparency;
+                    }
                     return true;
                 }
             }
@@ -703,13 +738,14 @@ impl AirPodsState {
     }
 
     /// Computes a new `ListeningModeConfigs` bitmask when toggling a mode.
-    /// Returns `None` if removing the mode would leave fewer than 2 modes active.
+    /// Returns `None` if removing the mode would leave fewer than 2 visible modes active.
     pub fn toggled_listening_mode_config(&self, mode: AirPodsNoiseControlMode) -> Option<u8> {
         let bit = mode.config_bit();
         let current = self.listening_mode_configs & 0x0F;
+        let visible_mask = if self.allow_off_mode { 0x0F } else { 0x0E };
         if (current & bit) != 0 {
             let next = current & !bit;
-            if next.count_ones() >= 2 {
+            if (next & visible_mask).count_ones() >= 2 {
                 Some(next)
             } else {
                 None
@@ -966,7 +1002,38 @@ mod tests {
         assert!(ap4.sleep_detection);
         assert!(ap4.has_audio_tab());
 
+        let ap5 = AirPodsCapabilities::for_model_number("A3531");
+        assert!(ap5.listening_mode && ap5.adaptive_audio && !ap5.swipe_for_volume);
+        assert_eq!(airpods_model_name("A3531"), Some("AirPods 5"));
+
+        let ap5_wcc = AirPodsCapabilities::for_model_number("A3439");
+        assert!(ap5_wcc.swipe_for_volume && !ap5_wcc.hearing_aid);
+
         let unknown = AirPodsCapabilities::for_model_number("A9999");
         assert_eq!(unknown, AirPodsCapabilities::all());
+    }
+
+    #[test]
+    fn allow_off_false_resets_mode_and_excludes_hidden_bit_from_cycle_count() {
+        let mut state = AirPodsState::from_control_commands(
+            "Test".to_string(),
+            vec![],
+            &[
+                cmd(ControlCommandIdentifiers::AllowOffOption, vec![0x01]),
+                cmd(ControlCommandIdentifiers::ListeningMode, vec![0x01]),
+                cmd(ControlCommandIdentifiers::ListeningModeConfigs, vec![0x07]),
+            ],
+        );
+        assert_eq!(state.noise_control_mode, AirPodsNoiseControlMode::Off);
+        state.apply_control_command(&cmd(ControlCommandIdentifiers::AllowOffOption, vec![0x02]));
+        assert_eq!(
+            state.noise_control_mode,
+            AirPodsNoiseControlMode::Transparency
+        );
+        assert!(
+            state
+                .toggled_listening_mode_config(AirPodsNoiseControlMode::NoiseCancellation)
+                .is_none()
+        );
     }
 }

@@ -270,19 +270,21 @@ pub fn battery_strip_update(container: &gtk::Box, battery: &[BatteryInfo]) {
 
 fn battery_tile(label: &str, level: u8, status: BatteryStatus) -> gtk::Box {
     let disconnected = status == BatteryStatus::Disconnected;
-    let charging = status == BatteryStatus::Charging;
+    let charging = matches!(
+        status,
+        BatteryStatus::Charging | BatteryStatus::OptimizedCharging
+    );
 
     let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
     tile.add_css_class("battery-tile");
     tile.set_hexpand(true);
 
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let sub = if disconnected {
-        format!("{} · Offline", label)
-    } else if charging {
-        format!("{} · Charging", label)
-    } else {
-        label.to_string()
+    let sub = match status {
+        BatteryStatus::Disconnected => format!("{} · Offline", label),
+        BatteryStatus::Charging => format!("{} · Charging", label),
+        BatteryStatus::OptimizedCharging => format!("{} · Optimized", label),
+        BatteryStatus::NotCharging => label.to_string(),
     };
     let name_lbl = gtk::Label::new(Some(&sub));
     name_lbl.add_css_class("dim-caption");
@@ -327,6 +329,7 @@ pub fn rail_button(
 ) -> gtk::Button {
     let btn = gtk::Button::new();
     btn.add_css_class("nav-rail-item");
+    btn.set_halign(gtk::Align::Center);
     if selected {
         btn.add_css_class("active");
     }
@@ -334,19 +337,20 @@ pub fn rail_button(
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 4);
     outer.set_halign(gtk::Align::Center);
 
-    let pill = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let pill = gtk::CenterBox::new();
     pill.add_css_class("rail-pill");
     pill.set_halign(gtk::Align::Center);
     pill.set_valign(gtk::Align::Center);
 
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    content.set_halign(gtk::Align::Center);
+    content.set_valign(gtk::Align::Center);
+
     let icon = gtk::Image::from_icon_name(icon_name);
     icon.set_pixel_size(18);
     icon.set_halign(gtk::Align::Center);
-    icon.set_hexpand(connected_dot.is_none());
-    if connected_dot.is_some() {
-        icon.set_margin_start(14);
-    }
-    pill.append(&icon);
+    icon.set_valign(gtk::Align::Center);
+    content.append(&icon);
 
     if let Some(conn) = connected_dot {
         let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -354,10 +358,12 @@ pub fn rail_button(
         if conn {
             dot.add_css_class("connected");
         }
+        dot.set_halign(gtk::Align::Center);
         dot.set_valign(gtk::Align::Center);
-        dot.set_margin_end(10);
-        pill.append(&dot);
+        content.append(&dot);
     }
+
+    pill.set_center_widget(Some(&content));
 
     let text = gtk::Label::new(Some(label));
     text.add_css_class("rail-label");

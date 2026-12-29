@@ -1,6 +1,7 @@
 use bluer::Address;
 use ksni::Handle;
 use librepods_bluetooth::aacp::AACPManager;
+use librepods_core::models::{AirPodsCapabilities, DeviceInformation};
 use librepods_core::protocol_types::{
     AACPEvent, ControlCommandIdentifiers, ProximityKeyType, StemPressType,
 };
@@ -40,15 +41,8 @@ impl AirPodsDevice {
         if let Some(handle) = &tray_handle {
             handle
                 .update(|tray: &mut MyTray| {
+                    tray.reset();
                     tray.connected = true;
-                    tray.battery_headphone = None;
-                    tray.battery_headphone_status = None;
-                    tray.battery_l = None;
-                    tray.battery_l_status = None;
-                    tray.battery_r = None;
-                    tray.battery_r_status = None;
-                    tray.battery_c = None;
-                    tray.battery_c_status = None;
                 })
                 .await;
         }
@@ -400,6 +394,27 @@ impl AirPodsDevice {
                         }
                     }
                     AACPEvent::InformationUpdated => {
+                        if let Some(handle) = &tray_handle {
+                            let mac_str = mac_address.to_string();
+                            let caps = {
+                                let st = aacp_manager_clone_events.state.lock().await;
+                                st.devices.get(&mac_str).and_then(|d| match &d.information {
+                                    Some(DeviceInformation::AirPods(info)) => Some(
+                                        AirPodsCapabilities::for_model_number(&info.model_number),
+                                    ),
+                                    _ => None,
+                                })
+                            };
+                            if let Some(c) = caps {
+                                handle
+                                    .update(|tray: &mut MyTray| {
+                                        tray.supports_listening_mode = c.listening_mode;
+                                        tray.supports_conversation_awareness =
+                                            c.conversation_awareness;
+                                    })
+                                    .await;
+                            }
+                        }
                         let _ = ui_tx_clone.send(BluetoothUIMessage::DevicesUpdated);
                     }
                     _ => {

@@ -17,6 +17,8 @@ pub struct MyTray {
     pub battery_c: Option<u8>,
     pub battery_c_status: Option<BatteryStatus>,
     pub connected: bool,
+    pub supports_listening_mode: bool,
+    pub supports_conversation_awareness: bool,
     pub listening_mode: Option<u8>,
     pub allow_off_option: Option<u8>,
     pub text_mode: bool,
@@ -24,9 +26,29 @@ pub struct MyTray {
     pub ui_tx: Option<UnboundedSender<BluetoothUIMessage>>,
 }
 
+impl MyTray {
+    pub fn reset(&mut self) {
+        self.connected = false;
+        self.supports_listening_mode = false;
+        self.supports_conversation_awareness = false;
+        self.conversation_detect_enabled = None;
+        self.battery_headphone = None;
+        self.battery_headphone_status = None;
+        self.battery_l = None;
+        self.battery_l_status = None;
+        self.battery_r = None;
+        self.battery_r_status = None;
+        self.battery_c = None;
+        self.battery_c_status = None;
+        self.listening_mode = None;
+        self.allow_off_option = None;
+        self.command_tx = None;
+    }
+}
+
 impl ksni::Tray for MyTray {
     fn id(&self) -> String {
-        env!("CARGO_PKG_NAME").into()
+        "librepods".into()
     }
     fn title(&self) -> String {
         "LibrePods".into()
@@ -56,9 +78,15 @@ impl ksni::Tray for MyTray {
                 .map(|b| b.to_string())
                 .unwrap_or_else(|| "?".to_string())
         };
-        let any_charging = matches!(self.battery_headphone_status, Some(BatteryStatus::Charging))
-            || matches!(self.battery_l_status, Some(BatteryStatus::Charging))
-            || matches!(self.battery_r_status, Some(BatteryStatus::Charging));
+        let is_charging = |s: Option<BatteryStatus>| {
+            matches!(
+                s,
+                Some(BatteryStatus::Charging | BatteryStatus::OptimizedCharging)
+            )
+        };
+        let any_charging = is_charging(self.battery_headphone_status)
+            || is_charging(self.battery_l_status)
+            || is_charging(self.battery_r_status);
         vec![generate_icon(&text, self.text_mode, any_charging)]
     }
     fn tool_tip(&self) -> ToolTip {
@@ -70,7 +98,10 @@ impl ksni::Tray for MyTray {
                         let pct = level
                             .map(|b| format!("{}%", b))
                             .unwrap_or_else(|| "?".to_string());
-                        let suffix = if status == Some(BatteryStatus::Charging) {
+                        let suffix = if matches!(
+                            status,
+                            Some(BatteryStatus::Charging | BatteryStatus::OptimizedCharging)
+                        ) {
                             "⚡"
                         } else {
                             ""
@@ -98,27 +129,7 @@ impl ksni::Tray for MyTray {
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::*;
-        let allow_off = self.allow_off_option == Some(0x01);
-        let options = if allow_off {
-            vec![
-                ("Off", 0x01),
-                ("Noise Cancellation", 0x02),
-                ("Transparency", 0x03),
-                ("Adaptive", 0x04),
-            ]
-        } else {
-            vec![
-                ("Noise Cancellation", 0x02),
-                ("Transparency", 0x03),
-                ("Adaptive", 0x04),
-            ]
-        };
-        let selected = self
-            .listening_mode
-            .and_then(|mode| options.iter().position(|&(_, val)| val == mode))
-            .unwrap_or(0);
-        let options_clone = options.clone();
-        vec![
+        let mut items: Vec<ksni::MenuItem<Self>> = vec![
             StandardItem {
                 label: "Open Window".into(),
                 icon_name: "window-new".into(),
@@ -130,47 +141,86 @@ impl ksni::Tray for MyTray {
                 ..Default::default()
             }
             .into(),
-            RadioGroup {
-                selected,
-                select: Box::new(move |this: &mut Self, current| {
-                    if let Some(tx) = &this.command_tx {
-                        let value = options_clone
-                            .get(current)
-                            .map(|&(_, val)| val)
-                            .unwrap_or(0x02);
-                        let _ = tx.send((ControlCommandIdentifiers::ListeningMode, vec![value]));
-                    }
-                }),
-                options: options
-                    .into_iter()
-                    .map(|(label, _)| RadioItem {
-                        label: label.into(),
-                        ..Default::default()
-                    })
-                    .collect(),
-            }
-            .into(),
-            MenuItem::Separator,
-            CheckmarkItem {
-                label: "Conversation Awareness".into(),
-                checked: self.conversation_detect_enabled.unwrap_or(false),
-                enabled: self.conversation_detect_enabled.is_some(),
-                activate: Box::new(|this: &mut Self| {
-                    if let Some(tx) = &this.command_tx
-                        && let Some(is_enabled) = this.conversation_detect_enabled
-                    {
-                        let new_state = !is_enabled;
-                        let value = if new_state { 0x01 } else { 0x02 };
-                        let _ = tx.send((
-                            ControlCommandIdentifiers::ConversationDetectConfig,
-                            vec![value],
-                        ));
-                        this.conversation_detect_enabled = Some(new_state);
-                    }
-                }),
-                ..Default::default()
-            }
-            .into(),
+        ];
+
+        if self.connected && self.supports_listening_mode {
+            let allow_off = self.allow_off_option == Some(0x01);
+            let options = if allow_off {
+                vec![
+                    ("Off", 0x01),
+                    ("Noise Cancellation", 0x02),
+                    ("Transparency", 0x03),
+                    ("Adaptive", 0x04),
+                ]
+            } else {
+                vec![
+                    ("Noise Cancellation", 0x02),
+                    ("Transparency", 0x03),
+                    ("Adaptive", 0x04),
+                ]
+            };
+            let selected = self
+                .listening_mode
+                .and_then(|mode| options.iter().position(|&(_, val)| val == mode))
+                .unwrap_or(0);
+            let options_clone = options.clone();
+            items.push(
+                RadioGroup {
+                    selected,
+                    select: Box::new(move |this: &mut Self, current| {
+                        if let Some(tx) = &this.command_tx {
+                            let value = options_clone
+                                .get(current)
+                                .map(|&(_, val)| val)
+                                .unwrap_or(0x02);
+                            let _ =
+                                tx.send((ControlCommandIdentifiers::ListeningMode, vec![value]));
+                        }
+                    }),
+                    options: options
+                        .into_iter()
+                        .map(|(label, _)| RadioItem {
+                            label: label.into(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                }
+                .into(),
+            );
+        }
+
+        if self.connected && self.supports_conversation_awareness {
+            items.push(MenuItem::Separator);
+            items.push(
+                CheckmarkItem {
+                    label: "Conversation Awareness".into(),
+                    checked: self.conversation_detect_enabled.unwrap_or(false),
+                    enabled: self.conversation_detect_enabled.is_some(),
+                    activate: Box::new(|this: &mut Self| {
+                        if let Some(tx) = &this.command_tx
+                            && let Some(is_enabled) = this.conversation_detect_enabled
+                        {
+                            let new_state = !is_enabled;
+                            let value = if new_state { 0x01 } else { 0x02 };
+                            if tx
+                                .send((
+                                    ControlCommandIdentifiers::ConversationDetectConfig,
+                                    vec![value],
+                                ))
+                                .is_ok()
+                            {
+                                this.conversation_detect_enabled = Some(new_state);
+                            }
+                        }
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+
+        items.push(MenuItem::Separator);
+        items.push(
             StandardItem {
                 label: "Quit".into(),
                 icon_name: "application-exit".into(),
@@ -178,13 +228,14 @@ impl ksni::Tray for MyTray {
                     if let Some(tx) = &this.ui_tx {
                         let _ = tx.send(BluetoothUIMessage::Quit);
                     } else {
-                        std::process::exit(0);
+                        log::warn!("Tray quit requested but UI channel is unavailable");
                     }
                 }),
                 ..Default::default()
             }
             .into(),
-        ]
+        );
+        items
     }
 }
 
