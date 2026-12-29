@@ -45,18 +45,20 @@ See our [pinned issue](https://github.com/kavishdevar/librepods/issues/20) for a
 
 ### Linux
 
-The Linux version runs as a system tray app. Connect your AirPods and enjoy:
+The active Linux port (`linux-rust/`, on branch `linux/rust`) is a native **Rust + GTK4 / `libadwaita`** desktop app with a modular Cargo workspace and system tray indicator:
 
-- Battery monitoring
-- Automatic Ear detection
-- Conversational Awareness
-- Switching Noise Control modes
-- Device renaming
+- Battery monitoring (left, right, and charging case in the window and tray)
+- Model-aware feature gating and device renaming
+- Noise Control modes (Off, Transparency, Adaptive, Noise Cancellation) on supported models
+- Automatic ear detection, media pause/resume, A2DP switching, and stem track controls
+- Conversational Awareness, Personalized Volume, and accessibility/hearing settings where supported
+- Catppuccin Mocha (Dark) and Latte (Light) themes
+- Launch at Login (XDG autostart)
 
 > [!NOTE]
 > Work in progress, but core functionality is stable and usable.
 
-For installation and detailed info, see the [Linux README](/linux/README.md).
+For installation, packaging (Arch Linux, Flatpak, AppImage, Nix), and troubleshooting, see the [Linux (Rust) README](/linux-rust/README.md). The legacy Qt6/QML port remains documented in [`/linux/README.md`](/linux/README.md).
 
 ### Android
 
