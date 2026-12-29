@@ -1,21 +1,24 @@
-use crate::bluetooth::aacp::ControlCommandIdentifiers;
-use crate::bluetooth::aacp::{AACPEvent, AACPManager, AirPodsLEKeys, ProximityKeyType};
-use crate::media_controller::MediaController;
-use crate::ui::messages::BluetoothUIMessage;
-use crate::ui::tray::MyTray;
 use bluer::Address;
 use ksni::Handle;
+use librepods_bluetooth::aacp::AACPManager;
+use librepods_core::protocol_types::{
+    AACPEvent, ControlCommandIdentifiers, ProximityKeyType, StemPressType,
+};
+use librepods_media::MediaController;
+use librepods_ui::messages::BluetoothUIMessage;
+use librepods_ui::tray::MyTray;
 use log::{debug, error, info};
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Mutex;
 use tokio::time::{Duration, sleep};
-use crate::utils::get_app_settings_path;
 
 pub struct AirPodsDevice {
+    #[allow(dead_code)]
     pub mac_address: Address,
     pub aacp_manager: AACPManager,
     // pub att_manager: ATTManager,
+    #[allow(dead_code)]
     pub media_controller: Arc<Mutex<MediaController>>,
     // pub command_tx: Option<tokio::sync::mpsc::UnboundedSender<(ControlCommandIdentifiers, Vec<u8>)>>,
 }
@@ -25,6 +28,7 @@ impl AirPodsDevice {
         mac_address: Address,
         tray_handle: Option<Handle<MyTray>>,
         ui_tx: tokio::sync::mpsc::UnboundedSender<BluetoothUIMessage>,
+        stem_control: Arc<AtomicBool>,
     ) -> Self {
         info!("Creating new AirPodsDevice for {}", mac_address);
         let mut aacp_manager = AACPManager::new();
@@ -49,6 +53,13 @@ impl AirPodsDevice {
                 .await;
         }
 
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+        // Register event channel BEFORE handshake so early battery/info/command
+        // responses are never dropped.
+        aacp_manager.set_event_channel(tx).await;
+
         info!("Sending handshake");
         if let Err(e) = aacp_manager.send_handshake().await {
             error!("Failed to send handshake to AirPods device: {}", e);
@@ -68,6 +79,8 @@ impl AirPodsDevice {
             error!("Failed to request notifications: {}", e);
         }
 
+        sleep(Duration::from_millis(150)).await;
+
         info!("sending some packet");
         if let Err(e) = aacp_manager.send_some_packet().await {
             error!("Failed to send some packet: {}", e);
@@ -81,21 +94,8 @@ impl AirPodsDevice {
             error!("Failed to request proximity keys: {}", e);
         }
 
-        let app_settings_path = get_app_settings_path();
-        let settings = std::fs::read_to_string(&app_settings_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-        let stem_control = settings
-            .clone()
-            .and_then(|v| v.get("stem_control").cloned())
-            .and_then(|s| serde_json::from_value(s).ok())
-            .unwrap_or(false);
-
-        if stem_control {
-            // Enable stem press detection (double and triple tap)
-            // StemConfig bitmask for the control command: single=0x01, double=0x02, triple=0x04, long=0x08
-            // We want double and triple: 0x02 | 0x04 = 0x06
-            // Note: these bitmask values differ from the StemPressType event enum values (0x05–0x08)
+        if stem_control.load(Ordering::Relaxed) {
+            sleep(Duration::from_millis(150)).await;
             info!("Enabling stem press detection for double and triple tap");
             if let Err(e) = aacp_manager
                 .send_control_command(ControlCommandIdentifiers::StemConfig, &[0x06])
@@ -104,6 +104,31 @@ impl AirPodsDevice {
                 error!("Failed to enable stem press detection: {}", e);
             }
         }
+
+        // Retry handshake + notification request if AirPods didn't respond with battery data
+        // (can happen right after a quick restart / half-open L2CAP session).
+        let aacp_retry = aacp_manager.clone();
+        tokio::spawn(async move {
+            for attempt in 1..=4 {
+                sleep(Duration::from_millis(1500)).await;
+                let has_battery = {
+                    let st = aacp_retry.state.lock().await;
+                    !st.battery_info.is_empty()
+                };
+                if has_battery {
+                    break;
+                }
+                info!(
+                    "No battery data received yet, retrying AirPods handshake/notifications (attempt {}/4)",
+                    attempt
+                );
+                let _ = aacp_retry.send_handshake().await;
+                sleep(Duration::from_millis(250)).await;
+                let _ = aacp_retry.send_set_feature_flags_packet().await;
+                sleep(Duration::from_millis(250)).await;
+                let _ = aacp_retry.send_notification_request().await;
+            }
+        });
 
         let session = bluer::Session::new()
             .await
@@ -123,10 +148,6 @@ impl AirPodsDevice {
             local_mac.clone(),
         )));
         let mc_clone = media_controller.clone();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
-
-        aacp_manager.set_event_channel(tx).await;
         if let Some(handle) = &tray_handle {
             handle
                 .update(|tray: &mut MyTray| tray.command_tx = Some(command_tx.clone()))
@@ -351,12 +372,8 @@ impl AirPodsDevice {
                         controller.deactivate_a2dp_profile().await;
                     }
                     AACPEvent::StemPress(press_type, bud_type) => {
-                        use crate::bluetooth::aacp::StemPressType;
-                        info!(
-                            "Received Stem Press: {:?} on {:?}",
-                            press_type, bud_type
-                        );
-                        if stem_control {
+                        info!("Received Stem Press: {:?} on {:?}", press_type, bud_type);
+                        if stem_control.load(Ordering::Relaxed) {
                             let controller = mc_clone.lock().await;
                             match press_type {
                                 StemPressType::DoublePress => {
@@ -374,6 +391,9 @@ impl AirPodsDevice {
                         } else {
                             debug!("Stem control disabled, ignoring stem press event");
                         }
+                    }
+                    AACPEvent::InformationUpdated => {
+                        let _ = ui_tx_clone.send(BluetoothUIMessage::DevicesUpdated);
                     }
                     _ => {
                         debug!("Received unhandled AACP event: {:?}", event);
@@ -395,20 +415,4 @@ impl AirPodsDevice {
             // command_tx: Some(command_tx.clone()),
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AirPodsInformation {
-    pub name: String,
-    pub model_number: String,
-    pub manufacturer: String,
-    pub serial_number: String,
-    pub version1: String,
-    pub version2: String,
-    pub hardware_revision: String,
-    pub updater_identifier: String,
-    pub left_serial_number: String,
-    pub right_serial_number: String,
-    pub version3: String,
-    pub le_keys: AirPodsLEKeys,
 }

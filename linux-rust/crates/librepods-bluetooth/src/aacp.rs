@@ -1,12 +1,11 @@
-use crate::devices::airpods::AirPodsInformation;
-use crate::devices::enums::{DeviceData, DeviceInformation, DeviceType};
-use crate::utils::get_devices_path;
 use bluer::{
     Address, AddressType, Error, Result,
     l2cap::{SeqPacket, Socket, SocketAddr},
 };
+use librepods_core::models::{AirPodsInformation, DeviceData, DeviceInformation, DeviceType};
+pub use librepods_core::protocol_types::*;
+use librepods_core::settings::get_devices_path;
 use log::{debug, error, info};
-use serde::{Deserialize, Serialize};
 use serde_json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,281 +36,12 @@ pub mod opcodes {
     pub const AUDIO_SOURCE: u8 = 0x0E;
     pub const SMART_ROUTING: u8 = 0x10;
     pub const SMART_ROUTING_RESP: u8 = 0x11;
+    #[allow(dead_code)]
     pub const SEND_CONNECTED_MAC: u8 = 0x14;
+    #[allow(dead_code)]
     pub const HEADTRACKING: u8 = 0x17;
+    #[allow(dead_code)]
     pub const TIPI_3: u8 = 0x0C;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ControlCommandStatus {
-    pub identifier: ControlCommandIdentifiers,
-    pub value: Vec<u8>,
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ControlCommandIdentifiers {
-    MicMode = 0x01,
-    ButtonSendMode = 0x05,
-    VoiceTrigger = 0x12,
-    SingleClickMode = 0x14,
-    DoubleClickMode = 0x15,
-    ClickHoldMode = 0x16,
-    DoubleClickInterval = 0x17,
-    ClickHoldInterval = 0x18,
-    ListeningModeConfigs = 0x1A,
-    OneBudAncMode = 0x1B,
-    CrownRotationDirection = 0x1C,
-    ListeningMode = 0x0D,
-    AutoAnswerMode = 0x1E,
-    ChimeVolume = 0x1F,
-    VolumeSwipeInterval = 0x23,
-    CallManagementConfig = 0x24,
-    VolumeSwipeMode = 0x25,
-    AdaptiveVolumeConfig = 0x26,
-    SoftwareMuteConfig = 0x27,
-    ConversationDetectConfig = 0x28,
-    Ssl = 0x29,
-    HearingAid = 0x2C,
-    AutoAncStrength = 0x2E,
-    HpsGainSwipe = 0x2F,
-    HrmState = 0x30,
-    InCaseToneConfig = 0x31,
-    SiriMultitoneConfig = 0x32,
-    HearingAssistConfig = 0x33,
-    AllowOffOption = 0x34,
-    StemConfig = 0x39,
-    SleepDetectionConfig = 0x35,
-    AllowAutoConnect = 0x36,
-    EarDetectionConfig = 0x0A,
-    AutomaticConnectionConfig = 0x20,
-    OwnsConnection = 0x06,
-}
-
-impl ControlCommandIdentifiers {
-    fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0x01 => Some(Self::MicMode),
-            0x05 => Some(Self::ButtonSendMode),
-            0x12 => Some(Self::VoiceTrigger),
-            0x14 => Some(Self::SingleClickMode),
-            0x15 => Some(Self::DoubleClickMode),
-            0x16 => Some(Self::ClickHoldMode),
-            0x17 => Some(Self::DoubleClickInterval),
-            0x18 => Some(Self::ClickHoldInterval),
-            0x1A => Some(Self::ListeningModeConfigs),
-            0x1B => Some(Self::OneBudAncMode),
-            0x1C => Some(Self::CrownRotationDirection),
-            0x0D => Some(Self::ListeningMode),
-            0x1E => Some(Self::AutoAnswerMode),
-            0x1F => Some(Self::ChimeVolume),
-            0x23 => Some(Self::VolumeSwipeInterval),
-            0x24 => Some(Self::CallManagementConfig),
-            0x25 => Some(Self::VolumeSwipeMode),
-            0x26 => Some(Self::AdaptiveVolumeConfig),
-            0x27 => Some(Self::SoftwareMuteConfig),
-            0x28 => Some(Self::ConversationDetectConfig),
-            0x29 => Some(Self::Ssl),
-            0x2C => Some(Self::HearingAid),
-            0x2E => Some(Self::AutoAncStrength),
-            0x2F => Some(Self::HpsGainSwipe),
-            0x30 => Some(Self::HrmState),
-            0x31 => Some(Self::InCaseToneConfig),
-            0x32 => Some(Self::SiriMultitoneConfig),
-            0x33 => Some(Self::HearingAssistConfig),
-            0x34 => Some(Self::AllowOffOption),
-            0x39 => Some(Self::StemConfig),
-            0x35 => Some(Self::SleepDetectionConfig),
-            0x36 => Some(Self::AllowAutoConnect),
-            0x0A => Some(Self::EarDetectionConfig),
-            0x20 => Some(Self::AutomaticConnectionConfig),
-            0x06 => Some(Self::OwnsConnection),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for ControlCommandIdentifiers {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = match self {
-            ControlCommandIdentifiers::MicMode => "Mic Mode",
-            ControlCommandIdentifiers::ButtonSendMode => "Button Send Mode",
-            ControlCommandIdentifiers::VoiceTrigger => "Voice Trigger",
-            ControlCommandIdentifiers::SingleClickMode => "Single Click Mode",
-            ControlCommandIdentifiers::DoubleClickMode => "Double Click Mode",
-            ControlCommandIdentifiers::ClickHoldMode => "Click Hold Mode",
-            ControlCommandIdentifiers::DoubleClickInterval => "Double Click Interval",
-            ControlCommandIdentifiers::ClickHoldInterval => "Click Hold Interval",
-            ControlCommandIdentifiers::ListeningModeConfigs => "Listening Mode Configs",
-            ControlCommandIdentifiers::OneBudAncMode => "One Bud ANC Mode",
-            ControlCommandIdentifiers::CrownRotationDirection => "Crown Rotation Direction",
-            ControlCommandIdentifiers::ListeningMode => "Listening Mode",
-            ControlCommandIdentifiers::AutoAnswerMode => "Auto Answer Mode",
-            ControlCommandIdentifiers::ChimeVolume => "Chime Volume",
-            ControlCommandIdentifiers::VolumeSwipeInterval => "Volume Swipe Interval",
-            ControlCommandIdentifiers::CallManagementConfig => "Call Management Config",
-            ControlCommandIdentifiers::VolumeSwipeMode => "Volume Swipe Mode",
-            ControlCommandIdentifiers::AdaptiveVolumeConfig => "Adaptive Volume Config",
-            ControlCommandIdentifiers::SoftwareMuteConfig => "Software Mute Config",
-            ControlCommandIdentifiers::ConversationDetectConfig => "Conversation Detect Config",
-            ControlCommandIdentifiers::Ssl => "SSL",
-            ControlCommandIdentifiers::HearingAid => "Hearing Aid",
-            ControlCommandIdentifiers::AutoAncStrength => "Auto ANC Strength",
-            ControlCommandIdentifiers::HpsGainSwipe => "HPS Gain Swipe",
-            ControlCommandIdentifiers::HrmState => "HRM State",
-            ControlCommandIdentifiers::InCaseToneConfig => "In Case Tone Config",
-            ControlCommandIdentifiers::SiriMultitoneConfig => "Siri Multitone Config",
-            ControlCommandIdentifiers::HearingAssistConfig => "Hearing Assist Config",
-            ControlCommandIdentifiers::AllowOffOption => "Allow Off Option",
-            ControlCommandIdentifiers::StemConfig => "Stem Config",
-            ControlCommandIdentifiers::SleepDetectionConfig => "Sleep Detection Config",
-            ControlCommandIdentifiers::AllowAutoConnect => "Allow Auto Connect",
-            ControlCommandIdentifiers::EarDetectionConfig => "Ear Detection Config",
-            ControlCommandIdentifiers::AutomaticConnectionConfig => "Automatic Connection Config",
-            ControlCommandIdentifiers::OwnsConnection => "Owns Connection",
-        };
-        write!(f, "{}", name)
-    }
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
-pub enum ProximityKeyType {
-    Irk = 0x01,
-    EncKey = 0x04,
-}
-
-impl ProximityKeyType {
-    fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0x01 => Some(Self::Irk),
-            0x04 => Some(Self::EncKey),
-            _ => None,
-        }
-    }
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StemPressType {
-    SinglePress = 0x05,
-    DoublePress = 0x06,
-    TriplePress = 0x07,
-    LongPress = 0x08,
-}
-
-impl StemPressType {
-    fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0x05 => Some(Self::SinglePress),
-            0x06 => Some(Self::DoublePress),
-            0x07 => Some(Self::TriplePress),
-            0x08 => Some(Self::LongPress),
-            _ => None,
-        }
-    }
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StemPressBudType {
-    Left = 0x01,
-    Right = 0x02,
-}
-
-impl StemPressBudType {
-    fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0x01 => Some(Self::Left),
-            0x02 => Some(Self::Right),
-            _ => None,
-        }
-    }
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AudioSourceType {
-    None = 0x00,
-    Call = 0x01,
-    Media = 0x02,
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BatteryComponent {
-    Headphone = 1,
-    Left = 4,
-    Right = 2,
-    Case = 8,
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BatteryStatus {
-    Charging = 1,
-    NotCharging = 2,
-    Disconnected = 4,
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EarDetectionStatus {
-    InEar = 0x00,
-    OutOfEar = 0x01,
-    InCase = 0x02,
-    Disconnected = 0x03,
-}
-
-impl AudioSourceType {
-    fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0x00 => Some(Self::None),
-            0x01 => Some(Self::Call),
-            0x02 => Some(Self::Media),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AudioSource {
-    pub mac: String,
-    pub r#type: AudioSourceType,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BatteryInfo {
-    pub component: BatteryComponent,
-    pub level: u8,
-    pub status: BatteryStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectedDevice {
-    pub mac: String,
-    pub info1: u8,
-    pub info2: u8,
-    pub r#type: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub enum AACPEvent {
-    BatteryInfo(Vec<BatteryInfo>),
-    ControlCommand(ControlCommandStatus),
-    EarDetection(Vec<EarDetectionStatus>, Vec<EarDetectionStatus>),
-    ConversationalAwareness(u8),
-    ProximityKeys(Vec<(u8, Vec<u8>)>),
-    AudioSource(AudioSource),
-    ConnectedDevices(Vec<ConnectedDevice>, Vec<ConnectedDevice>),
-    OwnershipToFalseRequest,
-    StemPress(StemPressType, StemPressBudType),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AirPodsLEKeys {
-    pub irk: String,
-    pub enc_key: String,
 }
 
 pub struct AACPManagerState {
@@ -714,11 +444,18 @@ impl AACPManager {
                     },
                 };
                 let mut state = self.state.lock().await;
-                if let Some(mac) = state.airpods_mac
-                    && let Some(device_data) = state.devices.get_mut(&mac.to_string())
-                {
-                    device_data.name = info.name.clone();
-                    device_data.information = Some(DeviceInformation::AirPods(info.clone()));
+                if let Some(mac) = state.airpods_mac {
+                    let mac_str = mac.to_string();
+                    let device_data = state.devices.entry(mac_str.clone()).or_insert(DeviceData {
+                        name: info.name.clone(),
+                        type_: DeviceType::AirPods,
+                        information: None,
+                    });
+                    if !info.name.is_empty() {
+                        device_data.name = info.name.clone();
+                    }
+                    device_data.information =
+                        Some(DeviceInformation::AirPods(Box::new(info.clone())));
                 }
                 let json = serde_json::to_string(&state.devices).unwrap();
                 if let Some(parent) = get_devices_path().parent()
@@ -729,6 +466,9 @@ impl AACPManager {
                 }
                 if let Err(e) = tokio::fs::write(&get_devices_path(), json).await {
                     error!("Failed to save devices: {}", e);
+                }
+                if let Some(event_tx) = state.event_tx.clone() {
+                    let _ = event_tx.send(AACPEvent::InformationUpdated);
                 }
                 info!("Received Information: {:?}", info);
             }
@@ -949,9 +689,10 @@ impl AACPManager {
         key_types: Vec<ProximityKeyType>,
     ) -> Result<()> {
         let opcode = [opcodes::PROXIMITY_KEYS_REQ, 0x00];
-        let mut data = Vec::with_capacity(2);
-        data.push(key_types.iter().fold(0u8, |acc, kt| acc | (*kt as u8)));
-        data.push(0x00);
+        let data = vec![
+            key_types.iter().fold(0u8, |acc, kt| acc | (*kt as u8)),
+            0x00,
+        ];
         let packet = [opcode.as_slice(), data.as_slice()].concat();
         self.send_data_packet(&packet).await
     }
@@ -1133,6 +874,7 @@ impl AACPManager {
         self.send_data_packet(&packet).await
     }
 
+    #[allow(dead_code)]
     pub async fn send_hijack_reversed(&self, target_mac_address: &str) -> Result<()> {
         let opcode = [opcodes::SMART_ROUTING, 0x00];
         let mut buffer = Vec::with_capacity(97);
@@ -1202,6 +944,12 @@ impl AACPManager {
     }
 }
 
+impl Default for AACPManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
     let mut buf = vec![0u8; 1024];
     loop {
@@ -1236,20 +984,20 @@ async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
     while let Some(data) = rx.recv().await {
         let mut attempts = 0;
         loop {
-          match sp.send(&data).await {
-            Ok(_) => {
-              debug!("Sent {} bytes: {}", data.len(), hex::encode(&data));
-              break;
+            match sp.send(&data).await {
+                Ok(_) => {
+                    debug!("Sent {} bytes: {}", data.len(), hex::encode(&data));
+                    break;
+                }
+                Err(e) if e.raw_os_error() == Some(107) && attempts < 10 => {
+                    attempts += 1;
+                    sleep(Duration::from_millis(100)).await;
+                }
+                Err(e) => {
+                    error!("Failed to send data: {}", e);
+                    return;
+                }
             }
-            Err(e) if e.raw_os_error() == Some(107) && attempts < 10 => {
-              attempts += 1;
-              sleep(Duration::from_millis(100)).await;
-            }
-            Err(e) => {
-              error!("Failed to send data: {}", e);
-              return;
-            }
-          }
         }
     }
     info!("Send thread finished.");

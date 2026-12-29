@@ -1,12 +1,9 @@
-// use ksni::TrayMethods; // provides the spawn method
-
 use ab_glyph::{Font, ScaleFont};
 use ksni::{Icon, ToolTip};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::bluetooth::aacp::{BatteryStatus, ControlCommandIdentifiers};
-use crate::ui::messages::BluetoothUIMessage;
-use crate::utils::get_app_settings_path;
+use crate::messages::BluetoothUIMessage;
+use librepods_core::protocol_types::{BatteryStatus, ControlCommandIdentifiers};
 
 #[derive(Debug)]
 pub struct MyTray {
@@ -22,6 +19,7 @@ pub struct MyTray {
     pub connected: bool,
     pub listening_mode: Option<u8>,
     pub allow_off_option: Option<u8>,
+    pub text_mode: bool,
     pub command_tx: Option<UnboundedSender<(ControlCommandIdentifiers, Vec<u8>)>>,
     pub ui_tx: Option<UnboundedSender<BluetoothUIMessage>>,
 }
@@ -31,7 +29,7 @@ impl ksni::Tray for MyTray {
         env!("CARGO_PKG_NAME").into()
     }
     fn title(&self) -> String {
-        "AirPods".into()
+        "LibrePods".into()
     }
     fn icon_pixmap(&self) -> Vec<Icon> {
         let text = {
@@ -51,40 +49,27 @@ impl ksni::Tray for MyTray {
                 {
                     levels.push(r);
                 }
-                // if let Some(c) = self.battery_c {
-                //     if self.battery_c_status != Some(BatteryStatus::Disconnected) {
-                //         levels.push(c);
-                //     }
-                // }
             }
-            let min_battery = levels.iter().min().copied();
-            if let Some(b) = min_battery {
-                format!("{}", b)
-            } else {
-                "?".to_string()
-            }
+            levels
+                .iter()
+                .min()
+                .map(|b| b.to_string())
+                .unwrap_or_else(|| "?".to_string())
         };
-        let any_bud_charging = matches!(self.battery_l_status, Some(BatteryStatus::Charging))
+        let any_charging = matches!(self.battery_headphone_status, Some(BatteryStatus::Charging))
+            || matches!(self.battery_l_status, Some(BatteryStatus::Charging))
             || matches!(self.battery_r_status, Some(BatteryStatus::Charging));
-        let app_settings_path = get_app_settings_path();
-        let settings = std::fs::read_to_string(&app_settings_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-        let text_mode = settings
-            .clone()
-            .and_then(|v| v.get("tray_text_mode").cloned())
-            .and_then(|ttm| serde_json::from_value(ttm).ok())
-            .unwrap_or(false);
-        let icon = generate_icon(&text, text_mode, any_bud_charging);
-        vec![icon]
+        vec![generate_icon(&text, self.text_mode, any_charging)]
     }
     fn tool_tip(&self) -> ToolTip {
         let format_component =
             |label: &str, level: Option<u8>, status: Option<BatteryStatus>| -> String {
                 match status {
-                    Some(BatteryStatus::Disconnected) => format!("{}: -", label),
+                    Some(BatteryStatus::Disconnected) => format!("{}: —", label),
                     _ => {
-                        let pct = level.map(|b| format!("{}%", b)).unwrap_or("?".to_string());
+                        let pct = level
+                            .map(|b| format!("{}%", b))
+                            .unwrap_or_else(|| "?".to_string());
                         let suffix = if status == Some(BatteryStatus::Charging) {
                             "⚡"
                         } else {
@@ -95,15 +80,20 @@ impl ksni::Tray for MyTray {
                 }
             };
 
-        let l = format_component("L", self.battery_l, self.battery_l_status);
-        let r = format_component("R", self.battery_r, self.battery_r_status);
-        let c = format_component("C", self.battery_c, self.battery_c_status);
+        let description = if self.battery_headphone.is_some() {
+            format_component("HP", self.battery_headphone, self.battery_headphone_status)
+        } else {
+            let l = format_component("L", self.battery_l, self.battery_l_status);
+            let r = format_component("R", self.battery_r, self.battery_r_status);
+            let c = format_component("C", self.battery_c, self.battery_c_status);
+            format!("{}  {}  {}", l, r, c)
+        };
 
         ToolTip {
             icon_name: "".to_string(),
             icon_pixmap: vec![],
-            title: "Battery Status".to_string(),
-            description: format!("{} {} {}", l, r, c),
+            title: "LibrePods Battery".to_string(),
+            description,
         }
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
@@ -158,12 +148,11 @@ impl ksni::Tray for MyTray {
                         ..Default::default()
                     })
                     .collect(),
-                ..Default::default()
             }
             .into(),
             MenuItem::Separator,
             CheckmarkItem {
-                label: "Conversation Detection".into(),
+                label: "Conversation Awareness".into(),
                 checked: self.conversation_detect_enabled.unwrap_or(false),
                 enabled: self.conversation_detect_enabled.is_some(),
                 activate: Box::new(|this: &mut Self| {
@@ -171,7 +160,7 @@ impl ksni::Tray for MyTray {
                         && let Some(is_enabled) = this.conversation_detect_enabled
                     {
                         let new_state = !is_enabled;
-                        let value = if !new_state { 0x02 } else { 0x01 };
+                        let value = if new_state { 0x01 } else { 0x02 };
                         let _ = tx.send((
                             ControlCommandIdentifiers::ConversationDetectConfig,
                             vec![value],
@@ -183,9 +172,15 @@ impl ksni::Tray for MyTray {
             }
             .into(),
             StandardItem {
-                label: "Exit".into(),
+                label: "Quit".into(),
                 icon_name: "application-exit".into(),
-                activate: Box::new(|_| std::process::exit(0)),
+                activate: Box::new(|this: &mut Self| {
+                    if let Some(tx) = &this.ui_tx {
+                        let _ = tx.send(BluetoothUIMessage::Quit);
+                    } else {
+                        std::process::exit(0);
+                    }
+                }),
                 ..Default::default()
             }
             .into(),
@@ -203,7 +198,7 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
 
     let mut img = ImageBuffer::from_fn(width, height, |_, _| Rgba([0u8, 0u8, 0u8, 0u8]));
 
-    let font_data = include_bytes!("../../assets/font/DejaVuSans.ttf");
+    let font_data = include_bytes!("../../../assets/font/DejaVuSans.ttf");
     let font = match FontRef::try_from_slice(font_data) {
         Ok(f) => f,
         Err(_) => {
@@ -222,19 +217,6 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
         let inner_radius = 22.0;
         let outer_radius = 28.0;
 
-        // ring background
-        for y in 0..height {
-            for x in 0..width {
-                let dx = x as f32 - center_x;
-                let dy = y as f32 - center_y;
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist > inner_radius && dist <= outer_radius {
-                    img.put_pixel(x, y, Rgba([128u8, 128u8, 128u8, 255u8]));
-                }
-            }
-        }
-
-        // ring
         for y in 0..height {
             for x in 0..width {
                 let dx = x as f32 - center_x;
@@ -244,41 +226,45 @@ fn generate_icon(text: &str, text_mode: bool, charging: bool) -> Icon {
                     let angle = dy.atan2(dx);
                     let angle_from_top =
                         (angle + std::f32::consts::PI / 2.0).rem_euclid(2.0 * std::f32::consts::PI);
-                    if angle_from_top <= percentage * 2.0 * std::f32::consts::PI {
-                        img.put_pixel(x, y, Rgba([0u8, 255u8, 0u8, 255u8]));
-                    }
+                    let color = if angle_from_top <= percentage * 2.0 * std::f32::consts::PI {
+                        if percentage <= 0.2 && !charging {
+                            Rgba([243u8, 139u8, 168u8, 255u8]) // Mocha Red #f38ba8
+                        } else {
+                            Rgba([137u8, 180u8, 250u8, 255u8]) // Mocha Blue #89b4fa
+                        }
+                    } else {
+                        Rgba([108u8, 112u8, 134u8, 180u8]) // Mocha Overlay 0 #6c7086
+                    };
+                    img.put_pixel(x, y, color);
                 }
             }
         }
         if charging {
-            let emoji = "⚡";
-            let scale = PxScale::from(48.0);
-            let color = Rgba([0u8, 255u8, 0u8, 255u8]);
+            let symbol = "⚡";
+            let scale = PxScale::from(40.0);
+            let color = Rgba([137u8, 180u8, 250u8, 255u8]); // Mocha Blue #89b4fa
             let scaled_font = font.as_scaled(scale);
-            let mut emoji_width = 0.0;
-            for c in emoji.chars() {
-                let glyph_id = font.glyph_id(c);
-                emoji_width += scaled_font.h_advance(glyph_id);
-            }
-            let x = ((width as f32 - emoji_width) / 2.0).max(0.0) as i32;
+            let symbol_width: f32 = symbol
+                .chars()
+                .map(|c| scaled_font.h_advance(font.glyph_id(c)))
+                .sum();
+            let x = ((width as f32 - symbol_width) / 2.0).max(0.0) as i32;
             let y = ((height as f32 - scale.y) / 2.0).max(0.0) as i32;
-            draw_text_mut(&mut img, color, x, y, scale, &font, emoji);
+            draw_text_mut(&mut img, color, x, y, scale, &font, symbol);
         }
     } else {
-        // battery text
-        let scale = PxScale::from(48.0);
+        let scale = PxScale::from(46.0);
         let color = if charging {
-            Rgba([0u8, 255u8, 0u8, 255u8])
+            Rgba([137u8, 180u8, 250u8, 255u8]) // Mocha Blue #89b4fa
         } else {
-            Rgba([255u8, 255u8, 255u8, 255u8])
+            Rgba([205u8, 214u8, 244u8, 255u8]) // Mocha Text #cdd6f4
         };
 
         let scaled_font = font.as_scaled(scale);
-        let mut text_width = 0.0;
-        for c in text.chars() {
-            let glyph_id = font.glyph_id(c);
-            text_width += scaled_font.h_advance(glyph_id);
-        }
+        let text_width: f32 = text
+            .chars()
+            .map(|c| scaled_font.h_advance(font.glyph_id(c)))
+            .sum();
         let x = ((width as f32 - text_width) / 2.0).max(0.0) as i32;
         let y = ((height as f32 - scale.y) / 2.0).max(0.0) as i32;
 

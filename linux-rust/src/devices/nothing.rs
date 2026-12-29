@@ -1,30 +1,23 @@
-use crate::bluetooth::att::{ATTHandles, ATTManager};
-use crate::devices::enums::{DeviceData, DeviceInformation, DeviceType};
-use crate::ui::messages::BluetoothUIMessage;
-use crate::utils::get_devices_path;
 use bluer::Address;
+use librepods_bluetooth::att::{ATTHandles, ATTManager};
+use librepods_core::models::{DeviceData, DeviceInformation, DeviceType, NothingInformation};
+use librepods_core::settings::{load_devices_map, save_devices_map};
+use librepods_ui::messages::BluetoothUIMessage;
 use log::{debug, info};
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NothingInformation {
-    pub serial_number: String,
-    pub firmware_version: String,
-}
-
 pub struct NothingDevice {
     pub att_manager: ATTManager,
+    #[allow(dead_code)]
     pub information: NothingInformation,
 }
 
 impl NothingDevice {
     pub async fn new(
         mac_address: Address,
-        ui_tx: mpsc::UnboundedSender<BluetoothUIMessage>,
+        _ui_tx: mpsc::UnboundedSender<BluetoothUIMessage>,
     ) -> Self {
         let mut att_manager = ATTManager::new();
         att_manager
@@ -38,10 +31,7 @@ impl NothingDevice {
             .register_listener(ATTHandles::NothingEverythingRead, tx)
             .await;
 
-        let devices: HashMap<String, DeviceData> = std::fs::read_to_string(get_devices_path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let devices = load_devices_map();
         let device_key = mac_address.to_string();
         let information = if let Some(device_data) = devices.get(&device_key) {
             let info = device_data.information.clone();
@@ -112,8 +102,7 @@ impl NothingDevice {
                             information: Some(DeviceInformation::Nothing(new_information)),
                         },
                     );
-                    let json = serde_json::to_string(&new_devices).unwrap();
-                    std::fs::write(get_devices_path(), json).expect("Failed to write devices file");
+                    save_devices_map(&new_devices);
                 } else if data.starts_with(&[0x55, 0x20, 0x01, 0x06, 0x40]) {
                     let serial_number_start_position = data
                         .iter()
@@ -153,9 +142,7 @@ impl NothingDevice {
                                 information: Some(DeviceInformation::Nothing(new_information)),
                             },
                         );
-                        let json = serde_json::to_string(&new_devices).unwrap();
-                        std::fs::write(get_devices_path(), json)
-                            .expect("Failed to write devices file");
+                        save_devices_map(&new_devices);
                     } else {
                         debug!(
                             "Serial number format unexpected from Nothing device {}: {:?}",

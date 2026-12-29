@@ -1,0 +1,15 @@
+[package]
+name = "librepods-bluetooth"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aes = "0.9.0-rc.4"
+bluer = { version = "0.17.4", features = ["full"] }
+futures = "0.3.32"
+hex = "0.4.3"
+librepods-core = { path = "../librepods-core" }
+log = "0.4.29"
+serde_json = "1.0"
+tokio = { version = "1.50.0", features = ["full"] }
+uuid = "1.23.0"

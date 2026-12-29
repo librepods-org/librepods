@@ -1,0 +1,17 @@
+[package]
+name = "librepods-ui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ab_glyph = "0.2.32"
+bluer = { version = "0.17.4", features = ["full"] }
+gtk4 = { version = "0.11", features = ["v4_14"] }
+image = "0.25.8"
+imageproc = "0.26.1"
+ksni = "0.3.1"
+libadwaita = { version = "0.9", features = ["v1_5"] }
+librepods-bluetooth = { path = "../librepods-bluetooth" }
+librepods-core = { path = "../librepods-core" }
+log = "0.4.29"
+tokio = { version = "1.50.0", features = ["full"] }

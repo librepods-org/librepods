@@ -1,5 +1,5 @@
-use crate::bluetooth::aacp::AACPManager;
-use crate::bluetooth::att::ATTManager;
+use crate::aacp::AACPManager;
+use crate::att::ATTManager;
 use std::sync::Arc;
 
 pub struct DeviceManagers {
@@ -23,6 +23,7 @@ impl DeviceManagers {
     }
 
     // keeping the att for airpods optional as it requires changes in system bluez config
+    #[allow(dead_code)]
     pub fn with_both(aacp: AACPManager, att: ATTManager) -> Self {
         Self {
             att: Some(Arc::new(att)),
