@@ -19,7 +19,7 @@ To get an overview of the project, read the [README](./README.md). Here are some
 
 To navigate our codebase with confidence, see the [README](./README.md) for setup instructions and usage details. We accept various types of contributions, which don’t always require writing code (like translations).
 
-To develop for the Android App, Android Studio is the preferred IDE. And you can use any IDE for the linux program, it is just python!
+To develop for the Android app, Android Studio is the preferred IDE. For the active Linux port (`linux-rust/`, Rust + GTK4 / `libadwaita`), any editor with `rust-analyzer` works well — see [`linux-rust/README.md`](./linux-rust/README.md) and [`AGENTS.md`](./AGENTS.md) for architecture, dependencies, and build commands.
 
 ### Issues
 
@@ -38,7 +38,7 @@ Browse our [issues list](https://github.com/kavishdevar/librepods/issues) to fin
 1. Fork the repository and clone it to your local environment.
 ```
 git clone https://github.com/kavishdevar/librepods.git
-cd AirPods-Like-Normal
+cd librepods
 ```
 2. Create a working branch to start your changes.
 ```
@@ -46,7 +46,12 @@ git checkout -b your-feature-branch
 ```
 3. Make your changes, following the existing style and structure.
 
-4. Test your changes to ensure they work as expected and do not introduce new issues.
+4. Test your changes to ensure they work as expected and do not introduce new issues. For `linux-rust/`, run:
+```bash
+cargo fmt --all --manifest-path linux-rust/Cargo.toml -- --check
+cargo clippy --workspace --all-targets --manifest-path linux-rust/Cargo.toml -- -D warnings
+cargo test --workspace --manifest-path linux-rust/Cargo.toml
+```
 
 ### Commit your changes
 

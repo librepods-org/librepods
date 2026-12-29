@@ -32,36 +32,24 @@
           ...
         }:
         let
-          buildInputs =
-            with pkgs;
-            [
-              dbus
-              libpulseaudio
-              alsa-lib
-              bluez
-
-              # https://github.com/max-privatevoid/iced/blob/master/DEPENDENCIES.md
-              expat
-              fontconfig
-              freetype
-              freetype.dev
-              libGL
-              pkg-config
-              xorg.libX11
-              xorg.libXcursor
-              xorg.libXi
-              xorg.libXrandr
-              wayland
-              libxkbcommon
-              vulkan-loader
-            ]
-            ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [
-              pkgs.libiconv
-            ];
+          buildInputs = with pkgs; [
+            bluez
+            cairo
+            dbus
+            gdk-pixbuf
+            glib
+            graphene
+            gtk4
+            libadwaita
+            libpulseaudio
+            pango
+            wayland
+          ];
 
           nativeBuildInputs = with pkgs; [
+            gobject-introspection
             pkg-config
-            makeWrapper
+            wrapGAppsHook4
           ];
 
           craneLib = crane.mkLib pkgs;
@@ -69,38 +57,42 @@
           src = lib.fileset.toSource {
             root = unfilteredRoot;
             fileset = lib.fileset.unions [
-              # Default files from crane (Rust and cargo files)
+              # Default files from crane (Rust and Cargo workspace files, including crates/)
               (craneLib.fileset.commonCargoSources unfilteredRoot)
-              (lib.fileset.maybeMissing ./linux-rust/assets/font)
+              (lib.fileset.maybeMissing ./linux-rust/assets)
+              (lib.fileset.maybeMissing ./linux-rust/flatpak)
             ];
           };
 
           commonArgs = {
             inherit buildInputs nativeBuildInputs src;
             strictDeps = true;
-
-            # RUST_BACKTRACE = "1";
+            cargoExtraArgs = "--workspace";
           };
+
+          cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
           librepods = craneLib.buildPackage (
             commonArgs
             // {
-              cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+              inherit cargoArtifacts;
+              doCheck = true;
 
-              doCheck = false;
-
-              # Wrap the binary after build to set runtime library path
               postInstall = ''
-                wrapProgram $out/bin/librepods \
-                  --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath buildInputs}
+                install -Dm644 assets/icon.png \
+                  "$out/share/icons/hicolor/256x256/apps/me.kavishdevar.librepods.png"
+                install -Dm644 assets/me.kavishdevar.librepods.desktop \
+                  "$out/share/applications/me.kavishdevar.librepods.desktop"
+                install -Dm644 flatpak/me.kavishdevar.librepods.metainfo.xml \
+                  "$out/share/metainfo/me.kavishdevar.librepods.metainfo.xml"
               '';
 
               meta = {
                 description = "AirPods liberated from Apple's ecosystem";
                 homepage = "https://github.com/kavishdevar/librepods";
-                license = pkgs.lib.licenses.gpl3Only;
+                license = pkgs.lib.licenses.agpl3Only;
                 maintainers = [ "kavishdevar" ];
-                platforms = pkgs.lib.platforms.unix;
+                platforms = pkgs.lib.platforms.linux;
                 mainProgram = "librepods";
               };
             }
@@ -109,6 +101,13 @@
         {
           checks = {
             inherit librepods;
+            librepods-clippy = craneLib.cargoClippy (
+              commonArgs
+              // {
+                inherit cargoArtifacts;
+                cargoClippyExtraArgs = "--workspace --all-targets -- -D warnings";
+              }
+            );
           };
 
           packages.default = librepods;
@@ -122,12 +121,12 @@
             checks = self'.checks;
 
             # NOTE: cargo and rustc are provided by default.
-            buildInputs =
-              with pkgs;
-              [
-                rust-analyzer
-              ]
-              ++ buildInputs;
+            packages = with pkgs; [
+              appstream
+              desktop-file-utils
+              just
+              rust-analyzer
+            ];
 
             LD_LIBRARY_PATH = lib.makeLibraryPath buildInputs;
           };

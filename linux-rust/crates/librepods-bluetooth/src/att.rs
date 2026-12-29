@@ -12,12 +12,14 @@ const PSM_ATT: u16 = 0x001F;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
+#[allow(dead_code)]
 const OPCODE_READ_REQUEST: u8 = 0x0A;
 const OPCODE_WRITE_REQUEST: u8 = 0x12;
 const OPCODE_HANDLE_VALUE_NTF: u8 = 0x1B;
 const OPCODE_WRITE_RESPONSE: u8 = 0x13;
 const RESPONSE_TIMEOUT: u64 = 5000;
 
+#[allow(dead_code)]
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ATTHandles {
@@ -28,6 +30,7 @@ pub enum ATTHandles {
     NothingEverythingRead = 0x8005, // for some reason, and not the same as the write handle
 }
 
+#[allow(dead_code)]
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ATTCCCDHandles {
@@ -154,10 +157,12 @@ impl ATTManager {
         state.listeners.entry(handle as u16).or_default().push(tx);
     }
 
+    #[allow(dead_code)]
     pub async fn enable_notifications(&self, handle: ATTHandles) -> Result<()> {
         self.write_cccd(handle.into(), &[0x01, 0x00]).await
     }
 
+    #[allow(dead_code)]
     pub async fn read(&self, handle: ATTHandles) -> Result<Vec<u8>> {
         let lsb = (handle as u16 & 0xFF) as u8;
         let msb = ((handle as u16 >> 8) & 0xFF) as u8;
@@ -176,6 +181,7 @@ impl ATTManager {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn write_cccd(&self, handle: ATTCCCDHandles, value: &[u8]) -> Result<()> {
         let lsb = (handle as u16 & 0xFF) as u8;
         let msb = ((handle as u16 >> 8) & 0xFF) as u8;
@@ -219,6 +225,12 @@ impl ATTManager {
                 "Response timeout",
             ))),
         }
+    }
+}
+
+impl Default for ATTManager {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

@@ -1,0 +1,78 @@
+# Maintainer: LibrePods contributors
+pkgname=librepods-git
+_pkgname=librepods
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Unlock Apple AirPods features on Linux (Rust + GTK4/libadwaita)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/kavishdevar/librepods'
+license=('AGPL-3.0-only')
+depends=(
+  'bluez'
+  'dbus'
+  'gcc-libs'
+  'glibc'
+  'gtk4'
+  'libadwaita'
+  'libpulse'
+)
+makedepends=(
+  'cargo'
+  'git'
+  'pkgconf'
+)
+optdepends=(
+  'bluez-utils: Bluetooth configuration and debugging tools'
+  'wireplumber: dummy AVRCP player for media controls on PipeWire'
+)
+provides=("${_pkgname}")
+conflicts=("${_pkgname}")
+# Point source to your fork or a release tag if packaging a specific revision.
+source=("${_pkgname}::git+${url}.git#branch=linux/rust")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "${srcdir}/${_pkgname}"
+  local ver
+  ver="$(grep -m1 '^version = ' linux-rust/Cargo.toml | cut -d '"' -f2)"
+  printf '%s.r%s.g%s' \
+    "${ver}" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "${srcdir}/${_pkgname}/linux-rust"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${srcdir}/${_pkgname}/linux-rust"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --workspace
+}
+
+check() {
+  cd "${srcdir}/${_pkgname}/linux-rust"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --workspace
+}
+
+package() {
+  cd "${srcdir}/${_pkgname}"
+  local app_id='me.kavishdevar.librepods'
+
+  install -Dm755 "linux-rust/target/release/${_pkgname}" \
+    "${pkgdir}/usr/bin/${_pkgname}"
+  install -Dm644 "linux-rust/assets/icon.png" \
+    "${pkgdir}/usr/share/icons/hicolor/256x256/apps/${app_id}.png"
+  install -Dm644 "linux-rust/assets/${app_id}.desktop" \
+    "${pkgdir}/usr/share/applications/${app_id}.desktop"
+  install -Dm644 "linux-rust/flatpak/${app_id}.metainfo.xml" \
+    "${pkgdir}/usr/share/metainfo/${app_id}.metainfo.xml"
+  install -Dm644 "LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

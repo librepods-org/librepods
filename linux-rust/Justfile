@@ -1,11 +1,33 @@
 APP_NAME := "librepods"
+APP_ID := "me.kavishdevar.librepods"
 DESKTOP_FILE := "assets/me.kavishdevar.librepods.desktop"
 ICON_FILE := "assets/icon.png"
+METAINFO_FILE := "flatpak/me.kavishdevar.librepods.metainfo.xml"
+PREFIX := env_var_or_default("PREFIX", "/usr/local")
+DESTDIR := env_var_or_default("DESTDIR", "")
 
 default: build-appimage
 
+check:
+    cargo check --workspace --all-targets
+
+test:
+    cargo test --workspace
+
+clippy:
+    cargo clippy --workspace --all-targets -- -D warnings
+
+fmt:
+    cargo fmt --all -- --check
+
 build:
-    cargo build --release
+    cargo build --release --workspace --locked
+
+install: build
+    install -Dm755 target/release/{{APP_NAME}} "{{DESTDIR}}{{PREFIX}}/bin/{{APP_NAME}}"
+    install -Dm644 {{ICON_FILE}} "{{DESTDIR}}{{PREFIX}}/share/icons/hicolor/256x256/apps/{{APP_ID}}.png"
+    install -Dm644 {{DESKTOP_FILE}} "{{DESTDIR}}{{PREFIX}}/share/applications/{{APP_ID}}.desktop"
+    install -Dm644 {{METAINFO_FILE}} "{{DESTDIR}}{{PREFIX}}/share/metainfo/{{APP_ID}}.metainfo.xml"
 
 prepare:
     #!/usr/bin/env bash
@@ -17,16 +39,24 @@ prepare:
     mkdir -p "$tmpdir/usr/bin"
     mkdir -p "$tmpdir/usr/share/applications"
     mkdir -p "$tmpdir/usr/share/icons/hicolor/256x256/apps"
+    mkdir -p "$tmpdir/usr/share/metainfo"
 
-    cp target/release/{{APP_NAME}} "$tmpdir/usr/bin/"
-    cp assets/icon.png "$tmpdir/usr/share/icons/hicolor/256x256/apps/me.kavishdevar.librepods.png"
-    cp {{DESKTOP_FILE}} "$tmpdir/{{APP_NAME}}.desktop"
+    cp "target/release/{{APP_NAME}}" "$tmpdir/usr/bin/"
+    cp "{{ICON_FILE}}" "$tmpdir/usr/share/icons/hicolor/256x256/apps/{{APP_ID}}.png"
+    cp "{{DESKTOP_FILE}}" "$tmpdir/usr/share/applications/{{APP_ID}}.desktop"
+    cp "{{DESKTOP_FILE}}" "$tmpdir/{{APP_NAME}}.desktop"
+    cp "{{METAINFO_FILE}}" "$tmpdir/usr/share/metainfo/{{APP_ID}}.metainfo.xml"
 
-    printf '%s\n' \
-        '#!/bin/bash' \
-        'HERE="$(dirname "$(readlink -f "$0")")"' \
-        'exec "$HERE/usr/bin/librepods" "$@"' \
-        > "$tmpdir/AppRun"
+    cat > "$tmpdir/AppRun" <<'EOF'
+    #!/usr/bin/env bash
+    set -euo pipefail
+    HERE="$(dirname "$(readlink -f "$0")")"
+    export XDG_DATA_DIRS="$HERE/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+    if [ -d "$HERE/usr/share/glib-2.0/schemas" ]; then
+        export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas"
+    fi
+    exec "$HERE/usr/bin/librepods" "$@"
+    EOF
 
     chmod +x "$tmpdir/AppRun"
     echo "$tmpdir" > .appdir_path
@@ -36,35 +66,56 @@ bundle:
     set -euo pipefail
     tmpdir="$(cat .appdir_path)"
 
+    plugin_args=()
+    if command -v linuxdeploy-plugin-gtk.sh >/dev/null 2>&1; then
+        plugin_args=(--plugin gtk)
+    elif command -v linuxdeploy-plugin-gtk >/dev/null 2>&1; then
+        plugin_args=(--plugin gtk)
+    else
+        echo "Warning: linuxdeploy-plugin-gtk not found; GTK4/libadwaita schemas and modules may not be bundled." >&2
+    fi
+
     linuxdeploy \
         --appdir "$tmpdir" \
         --executable "$tmpdir/usr/bin/{{APP_NAME}}" \
         --desktop-file "$tmpdir/{{APP_NAME}}.desktop" \
-        --icon-file "$tmpdir/usr/share/icons/hicolor/256x256/apps/me.kavishdevar.librepods.png"
+        --icon-file "$tmpdir/usr/share/icons/hicolor/256x256/apps/{{APP_ID}}.png" \
+        "${plugin_args[@]}"
 
 build-appimage: build prepare bundle
     #!/usr/bin/env bash
     set -euo pipefail
     tmpdir="$(cat .appdir_path)"
+    arch="$(uname -m)"
     mkdir -p dist
-    appimagetool "$tmpdir" "dist/LibrePods-x86_64.AppImage"
+    appimagetool "$tmpdir" "dist/LibrePods-${arch}.AppImage"
     rm -rf "$tmpdir" .appdir_path
-    echo "Done!"
-
+    echo "Created: dist/LibrePods-${arch}.AppImage"
 
 tarball version:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo vendor vendor
-    mkdir -p dist .cargo
-    cat > .cargo/config.toml <<'EOF'
+    staging="$(mktemp -d)"
+    trap 'rm -rf "$staging"' EXIT
+
+    mkdir -p dist "$staging/.cargo"
+    cargo vendor --locked "$staging/vendor"
+    cat > "$staging/.cargo/config.toml" <<'EOF'
     [source.crates-io]
     replace-with = "vendored-sources"
     [source.vendored-sources]
     directory = "vendor"
     EOF
+
+    cp -a Cargo.toml Cargo.lock src crates assets flatpak "$staging/"
+
     TAR="librepods-v{{version}}-source.tar.gz"
     tar -czf "dist/${TAR}" \
-      --transform "s,^,librepods-v{{version}}/," \
-      Cargo.toml Cargo.lock src vendor .cargo assets flatpak
+        -C "$staging" \
+        --transform "s,^,librepods-v{{version}}/," \
+        Cargo.toml Cargo.lock src crates assets flatpak vendor .cargo
     echo "Created: dist/${TAR}"
+
+clean:
+    cargo clean
+    rm -rf dist .appdir_path
