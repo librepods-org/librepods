@@ -112,7 +112,7 @@ fun HeartRateScreen(
                 }
                 if (design.system == DesignSystem.Material) {
                     FilledTonalIconToggleButton(
-                        checked = state.hrmState == BuddyState.ACTIVE,
+                        checked = state.hrmState != BuddyState.INACTIVE,
                         onCheckedChange = { if (it) startHr() else stopHr() },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()

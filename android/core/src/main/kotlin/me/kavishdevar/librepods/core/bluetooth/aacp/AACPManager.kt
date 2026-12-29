@@ -58,6 +58,7 @@ import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.BatterySource
 import me.kavishdevar.librepods.core.devices.BatteryStatus
+import me.kavishdevar.librepods.core.devices.ComponentStatus
 import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.core.utils.HeadTracking
 import java.nio.ByteBuffer
@@ -74,6 +75,7 @@ class AACPManager(private val device: AppleDevice) {
     private var socket: BluetoothSocket? = null
 
     private val rtBuddyManager = RTBuddyManager(::sendPacket)
+    private var heartRateStream = 0
 
     private suspend fun sendDelayedInitPackets() {
         socket?.let {
@@ -314,10 +316,13 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.EAR_DETECTION -> {
                 val earDetectionResponsePacket = EarDetectionResponsePacket.parse(packet, device.state.value.primaryComponent == DeviceComponent.LEFT)
+                val inEar = earDetectionResponsePacket.componentStates.any { it.status == ComponentStatus.IN_EAR }
 
                 device.updateState {
                     it.copy(
                         componentState = earDetectionResponsePacket.componentStates,
+                        hrmState = if (!inEar && it.hrmState == BuddyState.ACTIVE) BuddyState.WAITING else it.hrmState,
+                        currentHeartRate = if (inEar) it.currentHeartRate else null,
                         aacpPackets = it.aacpPackets + earDetectionResponsePacket
                     )
                 }
@@ -1033,6 +1038,7 @@ class AACPManager(private val device: AppleDevice) {
         }
         Log.i(TAG, "disconnected")
         socket = null
+        heartRateStream = 0
         device.updateState {
             it.copy(
                 battery = it.battery.map { battery ->
@@ -1146,6 +1152,18 @@ class AACPManager(private val device: AppleDevice) {
     }
 
     private fun handleSensorData(data: SensorDataWX) {
+        // The new primary announces its services but doesn't inherit the report interval.
+        if (data.logType != 0 && data.sensorDescriptorList.any { it.service == SensorServiceType.HEARTRATEv2 }) {
+            val previous = heartRateStream
+            heartRateStream = data.logType
+            if (previous != 0 && previous != data.logType) synchronized(device) {
+                if (device.state.value.hrmState != BuddyState.INACTIVE) device.startHr()
+            }
+        }
+        if (heartRateStream == 0 && data.startAck.service == SensorServiceType.HEARTRATEv2) {
+            heartRateStream = data.logType
+        }
+
         if (data.hasCommand()) {
             when (data.command.service) {
                 SensorServiceType.ACTIVITY,
@@ -1167,47 +1185,28 @@ class AACPManager(private val device: AppleDevice) {
                 SensorServiceType.HEARTRATE,
                 SensorServiceType.HEARTRATEv2 -> {
                     val payload = data.command.payload.toByteArray()
-                    val timestamp = Clock.System.now()
-                    if (payload.size == 18) {
-                        if (payload[17].toInt() != 0) {
-                            Log.i(
-                                TAG,
-                                "Skipping payload: ${payload.toHexString()}"
-                            )
-                            return
-                        }
+                    if (payload.size != 18) {
+                        Log.w(TAG, "Unexpected heart rate payload size: ${payload.size}")
+                        return
+                    }
+                    if (data.command.service == SensorServiceType.HEARTRATEv2 && data.logType != 0) {
+                        if (heartRateStream == 0) heartRateStream = data.logType
+                        if (heartRateStream != data.logType) return
+                    }
+                    if (payload[17].toInt() != 0) return
 
-                        val heartRate = payload[1].toInt() and 0xFF
+                    val sample = HeartRateSample(
+                        bpm = payload[1].toInt() and 0xFF,
+                        timestamp = Clock.System.now()
+                    )
 
-                        if (device.state.value.hrmState != BuddyState.ACTIVE) {
-                            device.updateState {
-                                it.copy(
-                                    hrmState = BuddyState.ACTIVE
-                                )
-                            }
-                        }
-
-                        Log.i(
-                            TAG,
-                            "hr: $heartRate bpm"
-                        )
-
-                        val heartRateSample = HeartRateSample(
-                            bpm = heartRate,
-                            timestamp = timestamp
-                        )
-
-                        device.updateState {
-                            it.copy(
-                                currentHeartRate = heartRateSample
-                            )
-                        }
-
-                    } else {
-                        Log.w(
-                            TAG,
-                            "Unexpected payload size for HEARTRATEv2: ${payload.size}, payload: ${payload.toHexString()}"
-                        )
+                    device.updateState { state ->
+                        if (state.hrmState == BuddyState.INACTIVE) return@updateState state
+                        // Until the first ear report on this connection, placement may be from BLE.
+                        if (state.componentState.none { it.status == ComponentStatus.IN_EAR } &&
+                            state.aacpPackets.any { it is EarDetectionResponsePacket }
+                        ) return@updateState state
+                        state.copy(hrmState = BuddyState.ACTIVE, currentHeartRate = sample)
                     }
                 }
 
