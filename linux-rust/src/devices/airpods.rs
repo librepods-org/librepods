@@ -130,18 +130,25 @@ impl AirPodsDevice {
             }
         });
 
-        let session = bluer::Session::new()
-            .await
-            .expect("Failed to get bluer session");
-        let adapter = session
-            .default_adapter()
-            .await
-            .expect("Failed to get default adapter");
-        let local_mac = adapter
-            .address()
-            .await
-            .expect("Failed to get adapter address")
-            .to_string();
+        let local_mac = match bluer::Session::new().await {
+            Ok(session) => match session.default_adapter().await {
+                Ok(adapter) => match adapter.address().await {
+                    Ok(addr) => addr.to_string(),
+                    Err(e) => {
+                        error!("Failed to get default Bluetooth adapter address: {}", e);
+                        String::new()
+                    }
+                },
+                Err(e) => {
+                    error!("Failed to get default Bluetooth adapter: {}", e);
+                    String::new()
+                }
+            },
+            Err(e) => {
+                error!("Failed to initialize BlueZ session: {}", e);
+                String::new()
+            }
+        };
 
         let media_controller = Arc::new(Mutex::new(MediaController::new(
             mac_address.to_string(),

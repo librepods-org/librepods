@@ -35,7 +35,7 @@ pub fn build_autostart_desktop_entry(exec_path: &Path) -> String {
          Exec={quoted_exec} --start-minimized\n\
          Icon=me.kavishdevar.librepods\n\
          Terminal=false\n\
-         Categories=Utility;AudioVideo;\n\
+         Categories=Utility;\n\
          X-GNOME-Autostart-enabled=true\n"
     )
 }

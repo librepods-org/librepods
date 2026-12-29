@@ -259,20 +259,32 @@ async fn async_main(
                 tokio::spawn(async move {
                     let mut managers = device_managers.write().await;
                     if type_ == DeviceType::Nothing {
-                        let dev = devices::nothing::NothingDevice::new(
+                        match devices::nothing::NothingDevice::new(
                             device.address(),
                             ui_tx_clone.clone(),
                         )
-                        .await;
-                        let dev_managers = DeviceManagers::with_att(dev.att_manager.clone());
-                        managers
-                            .entry(addr_str.clone())
-                            .or_insert(dev_managers)
-                            .set_att(dev.att_manager);
-                        if let Err(e) =
-                            ui_tx_clone.send(BluetoothUIMessage::DeviceConnected(addr_str))
+                        .await
                         {
-                            warn!("Failed to send DeviceConnected UI message: {:?}", e);
+                            Ok(dev) => {
+                                let dev_managers =
+                                    DeviceManagers::with_att(dev.att_manager.clone());
+                                managers
+                                    .entry(addr_str.clone())
+                                    .or_insert(dev_managers)
+                                    .set_att(dev.att_manager);
+                                if let Err(e) =
+                                    ui_tx_clone.send(BluetoothUIMessage::DeviceConnected(addr_str))
+                                {
+                                    warn!("Failed to send DeviceConnected UI message: {:?}", e);
+                                }
+                            }
+                            Err(e) => {
+                                log::error!(
+                                    "Failed to initialize Nothing device {}: {}",
+                                    addr_str,
+                                    e
+                                );
+                            }
                         }
                     }
                     drop(managers)
@@ -341,18 +353,24 @@ async fn async_main(
                 let ui_tx_clone = ui_tx.clone();
                 let device_managers = device_managers.clone();
                 tokio::spawn(async move {
-                    let mut managers = device_managers.write().await;
-                    let dev = devices::nothing::NothingDevice::new(addr, ui_tx_clone.clone()).await;
-                    let dev_managers = DeviceManagers::with_att(dev.att_manager.clone());
-                    managers
-                        .entry(addr_str.clone())
-                        .or_insert(dev_managers)
-                        .set_att(dev.att_manager);
-                    drop(managers);
-                    if let Err(e) =
-                        ui_tx_clone.send(BluetoothUIMessage::DeviceConnected(addr_str.clone()))
-                    {
-                        warn!("Failed to send DeviceConnected UI message: {:?}", e);
+                    match devices::nothing::NothingDevice::new(addr, ui_tx_clone.clone()).await {
+                        Ok(dev) => {
+                            let mut managers = device_managers.write().await;
+                            let dev_managers = DeviceManagers::with_att(dev.att_manager.clone());
+                            managers
+                                .entry(addr_str.clone())
+                                .or_insert(dev_managers)
+                                .set_att(dev.att_manager);
+                            drop(managers);
+                            if let Err(e) = ui_tx_clone
+                                .send(BluetoothUIMessage::DeviceConnected(addr_str.clone()))
+                            {
+                                warn!("Failed to send DeviceConnected UI message: {:?}", e);
+                            }
+                        }
+                        Err(e) => {
+                            log::error!("Failed to initialize Nothing device {}: {}", addr_str, e);
+                        }
                     }
                 });
             }

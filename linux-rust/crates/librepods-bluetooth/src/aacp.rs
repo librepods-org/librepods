@@ -203,25 +203,19 @@ impl AACPManager {
         tx: mpsc::UnboundedSender<Vec<u8>>,
     ) {
         let mut state = self.state.lock().await;
-        state
-            .control_command_subscribers
-            .entry(identifier)
-            .or_default()
-            .push(tx);
         // send initial value if available
         if let Some(status) = state
             .control_command_status_list
             .iter()
             .find(|s| s.identifier == identifier)
         {
-            let _ = state
-                .control_command_subscribers
-                .get(&identifier)
-                .unwrap()
-                .last()
-                .unwrap()
-                .send(status.value.clone());
+            let _ = tx.send(status.value.clone());
         }
+        state
+            .control_command_subscribers
+            .entry(identifier)
+            .or_default()
+            .push(tx);
     }
 
     pub async fn receive_packet(&self, packet: &[u8]) {
@@ -340,6 +334,10 @@ impl AACPManager {
                 }
             }
             opcodes::EAR_DETECTION => {
+                if packet.len() < 8 {
+                    error!("Ear Detection packet too short: {}", hex::encode(packet));
+                    return;
+                }
                 let primary_status = packet[6];
                 let secondary_status = packet[7];
                 let mut statuses = Vec::new();
@@ -425,6 +423,13 @@ impl AACPManager {
                         strings.push(s.to_string());
                     }
                 }
+                if strings.is_empty() {
+                    error!(
+                        "Information packet contained no strings: {}",
+                        hex::encode(payload)
+                    );
+                    return;
+                }
                 strings.remove(0);
                 let info = AirPodsInformation {
                     name: strings.first().cloned().unwrap_or_default(),
@@ -457,7 +462,13 @@ impl AACPManager {
                     device_data.information =
                         Some(DeviceInformation::AirPods(Box::new(info.clone())));
                 }
-                let json = serde_json::to_string(&state.devices).unwrap();
+                let json = match serde_json::to_string(&state.devices) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        error!("Failed to serialize devices: {}", e);
+                        return;
+                    }
+                };
                 if let Some(parent) = get_devices_path().parent()
                     && let Err(e) = tokio::fs::create_dir_all(&parent).await
                 {
@@ -547,7 +558,13 @@ impl AACPManager {
                         }
                     }
                 }
-                let json = serde_json::to_string(&state.devices).unwrap();
+                let json = match serde_json::to_string(&state.devices) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        error!("Failed to serialize devices: {}", e);
+                        return;
+                    }
+                };
                 if let Some(parent) = get_devices_path().parent()
                     && let Err(e) = tokio::fs::create_dir_all(&parent).await
                 {
@@ -1001,4 +1018,225 @@ async fn send_thread(mut rx: mpsc::Receiver<Vec<u8>>, sp: Arc<SeqPacket>) {
         }
     }
     info!("Send thread finished.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet(opcode: u8, body: &[u8]) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(5 + body.len());
+        buf.extend_from_slice(&HEADER_BYTES);
+        buf.push(opcode);
+        buf.extend_from_slice(body);
+        buf
+    }
+
+    #[tokio::test]
+    async fn ignores_bad_header_and_truncated_packets() {
+        let manager = AACPManager::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        manager.set_event_channel(tx).await;
+
+        manager
+            .receive_packet(&[0x01, 0x02, 0x03, 0x04, 0x04])
+            .await;
+        manager.receive_packet(&HEADER_BYTES).await;
+        // Truncated EAR_DETECTION, BATTERY_INFO, CONTROL_COMMAND, STEM_PRESS, INFORMATION
+        manager
+            .receive_packet(&packet(opcodes::EAR_DETECTION, &[0x00, 0x00]))
+            .await;
+        manager
+            .receive_packet(&packet(opcodes::BATTERY_INFO, &[0x00, 0x01]))
+            .await;
+        manager
+            .receive_packet(&packet(opcodes::CONTROL_COMMAND, &[0x00, 0x0D, 0x02]))
+            .await;
+        manager
+            .receive_packet(&packet(opcodes::STEM_PRESS, &[0x00, 0x06]))
+            .await;
+        manager
+            .receive_packet(&packet(
+                opcodes::INFORMATION,
+                &[0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            ))
+            .await;
+
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn parses_battery_info_packet() {
+        let manager = AACPManager::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        manager.set_event_channel(tx).await;
+
+        let pkt = packet(
+            opcodes::BATTERY_INFO,
+            &[
+                0x00, 0x03, // count = 3
+                0x04, 0x01, 80, 0x02, 0x00, // Left: 80%, NotCharging
+                0x02, 0x01, 75, 0x01, 0x00, // Right: 75%, Charging
+                0x08, 0x01, 0, 0x04, 0x00, // Case: 0%, Disconnected
+            ],
+        );
+        manager.receive_packet(&pkt).await;
+
+        match rx.try_recv().unwrap() {
+            AACPEvent::BatteryInfo(info) => {
+                assert_eq!(info.len(), 3);
+                assert_eq!(info[0].component, BatteryComponent::Left);
+                assert_eq!(info[0].level, 80);
+                assert_eq!(info[0].status, BatteryStatus::NotCharging);
+                assert_eq!(info[1].component, BatteryComponent::Right);
+                assert_eq!(info[1].level, 75);
+                assert_eq!(info[1].status, BatteryStatus::Charging);
+                assert_eq!(info[2].component, BatteryComponent::Case);
+                assert_eq!(info[2].status, BatteryStatus::Disconnected);
+            }
+            other => panic!("Unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn parses_control_command_and_notifies_subscriber() {
+        let manager = AACPManager::new();
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        let (sub_tx, mut sub_rx) = mpsc::unbounded_channel();
+        manager.set_event_channel(event_tx).await;
+        manager
+            .subscribe_to_control_command(ControlCommandIdentifiers::ListeningMode, sub_tx)
+            .await;
+
+        let pkt = packet(
+            opcodes::CONTROL_COMMAND,
+            &[
+                0x00,
+                ControlCommandIdentifiers::ListeningMode as u8,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+            ],
+        );
+        manager.receive_packet(&pkt).await;
+        assert_eq!(sub_rx.try_recv().unwrap(), vec![0x02]);
+        assert!(matches!(
+            event_rx.try_recv().unwrap(),
+            AACPEvent::ControlCommand(ControlCommandStatus {
+                identifier: ControlCommandIdentifiers::ListeningMode,
+                ..
+            })
+        ));
+
+        // Late subscriber receives cached value immediately
+        let (late_tx, mut late_rx) = mpsc::unbounded_channel();
+        manager
+            .subscribe_to_control_command(ControlCommandIdentifiers::ListeningMode, late_tx)
+            .await;
+        assert_eq!(late_rx.try_recv().unwrap(), vec![0x02]);
+
+        // OwnsConnection updates state flag
+        let owns_pkt = packet(
+            opcodes::CONTROL_COMMAND,
+            &[
+                0x00,
+                ControlCommandIdentifiers::OwnsConnection as u8,
+                0x01,
+                0x00,
+                0x00,
+                0x00,
+            ],
+        );
+        manager.receive_packet(&owns_pkt).await;
+        assert!(manager.state.lock().await.owns);
+    }
+
+    #[tokio::test]
+    async fn parses_ear_detection_and_conversation_awareness() {
+        let manager = AACPManager::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        manager.set_event_channel(tx).await;
+
+        manager
+            .receive_packet(&packet(opcodes::EAR_DETECTION, &[0x00, 0x00, 0x01]))
+            .await;
+        match rx.try_recv().unwrap() {
+            AACPEvent::EarDetection(old, new) => {
+                assert!(old.is_empty());
+                assert_eq!(
+                    new,
+                    vec![EarDetectionStatus::InEar, EarDetectionStatus::OutOfEar]
+                );
+            }
+            other => panic!("Unexpected event: {other:?}"),
+        }
+
+        manager
+            .receive_packet(&packet(
+                opcodes::CONVERSATION_AWARENESS,
+                &[0x00, 0x00, 0x00, 0x00, 0x02],
+            ))
+            .await;
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            AACPEvent::ConversationalAwareness(2)
+        ));
+    }
+
+    #[tokio::test]
+    async fn parses_stem_press_and_audio_source() {
+        let manager = AACPManager::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        manager.set_event_channel(tx).await;
+
+        manager
+            .receive_packet(&packet(opcodes::STEM_PRESS, &[0x00, 0x06, 0x01]))
+            .await;
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            AACPEvent::StemPress(StemPressType::DoublePress, StemPressBudType::Left)
+        ));
+
+        manager
+            .receive_packet(&packet(
+                opcodes::AUDIO_SOURCE,
+                &[0x00, 0x84, 0x01, 0xD8, 0x7E, 0x57, 0xD0, 0x01],
+            ))
+            .await;
+        match rx.try_recv().unwrap() {
+            AACPEvent::AudioSource(src) => {
+                assert_eq!(src.mac, "D0:57:7E:D8:01:84");
+                assert_eq!(src.r#type, AudioSourceType::Call);
+            }
+            other => panic!("Unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn parses_connected_devices_packet() {
+        let manager = AACPManager::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        manager.set_event_channel(tx).await;
+
+        let pkt = packet(
+            opcodes::CONNECTED_DEVICES,
+            &[
+                0x00, 0x01, // count = 1
+                0x00, 0x00, // padding before MAC
+                0xD0, 0x57, 0x7E, 0xD8, 0x01, 0x84, 0x02, 0x07, // info1, info2
+            ],
+        );
+        manager.receive_packet(&pkt).await;
+
+        match rx.try_recv().unwrap() {
+            AACPEvent::ConnectedDevices(_, devs) => {
+                assert_eq!(devs.len(), 1);
+                assert_eq!(devs[0].mac, "D0:57:7E:D8:01:84");
+                assert_eq!(devs[0].info1, 2);
+                assert_eq!(devs[0].info2, 7);
+            }
+            other => panic!("Unexpected event: {other:?}"),
+        }
+    }
 }
