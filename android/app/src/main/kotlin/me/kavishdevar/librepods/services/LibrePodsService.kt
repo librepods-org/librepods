@@ -1361,7 +1361,30 @@ class LibrePodsService: Service() {
             islandWindow.close()
         }
 
-        var justEnabledA2dp = false
+        fun resumeWhenReady(ready: CompletableDeferred<Unit>) {
+            serviceCoroutineScope.launch {
+                try {
+                    val routed = withTimeoutOrNull(10_000) {
+                        ready.await()
+                        // Android can report A2DP before media leaves the phone speaker.
+                        while (pendingResume[mac] === ready && MediaController.pausedFor(session) &&
+                            !MediaController.isMediaRoutedTo(mac)) delay(50)
+                    }
+                    if (routed == null) {
+                        if (pendingResume.remove(mac, ready)) MediaController.forgetPause(mac)
+                        return@launch
+                    }
+                    synchronized(MediaController) {
+                        if (pendingResume[mac] !== ready || recentlyReleased(mac) ||
+                            device.connectionState.value != ConnectionState.CONNECTED ||
+                            session.second != device.connectionNumber.value) return@launch
+                        MediaController.sendPlay(source = session)
+                    }
+                } finally {
+                    pendingResume.remove(mac, ready)
+                }
+            }
+        }
 
         when {
             old == EarPresence.NONE -> {
@@ -1383,29 +1406,7 @@ class LibrePodsService: Service() {
                     device.enableAudio()
                     device.connectA2dp { ready.complete(Unit) }
                 }
-                justEnabledA2dp = true
-
-                serviceCoroutineScope.launch {
-                    try {
-                        val routed = withTimeoutOrNull(10_000) {
-                            ready.await()
-                            // Android can report A2DP before media leaves the phone speaker.
-                            while (pendingResume[mac] === ready && !MediaController.isMediaRoutedTo(mac)) delay(50)
-                        }
-                        if (routed == null) {
-                            if (pendingResume.remove(mac, ready)) MediaController.forgetPause(mac)
-                            return@launch
-                        }
-                        synchronized(MediaController) {
-                            if (pendingResume[mac] !== ready || recentlyReleased(mac) ||
-                                device.connectionState.value != ConnectionState.CONNECTED ||
-                                session.second != device.connectionNumber.value) return@launch
-                            MediaController.sendPlay(source = session)
-                        }
-                    } finally {
-                        pendingResume.remove(mac, ready)
-                    }
-                }
+                resumeWhenReady(ready)
 
                 if (MediaController.getMusicActive()) {
                     MediaController.userPlayedTheMedia = true
@@ -1441,8 +1442,9 @@ class LibrePodsService: Service() {
             new == EarPresence.FULL -> {
                 Log.d("AirPodsParser", "User put in all components.")
                 MediaController.userPlayedTheMedia = false
-                if (!justEnabledA2dp && device.macAddress !in pendingResume.keys) {
-                    MediaController.sendPlay(source = session)
+                if (old == EarPresence.PARTIAL && MediaController.pausedFor(session)) {
+                    val ready = CompletableDeferred(Unit)
+                    if (pendingResume.putIfAbsent(mac, ready) == null) resumeWhenReady(ready)
                 }
             }
 
