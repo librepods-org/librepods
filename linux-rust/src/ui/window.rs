@@ -106,6 +106,7 @@ pub enum Message {
     ConfirmAddDevice,
     CancelAddDevice,
     StateChanged(String, DeviceState),
+    RequestPlaybackBuffer(String, u8),
     TrayTextModeChanged(bool), // yes, I know I should add all settings to a struct, but I'm lazy
     StemControlChanged(bool),
 }
@@ -590,6 +591,22 @@ impl App {
                 self.pending_add_device = None;
                 self.selected_device_type = None;
                 Task::none()
+            }
+            Message::RequestPlaybackBuffer(mac, ms) => {
+                let devices = self.device_managers.clone();
+                Task::perform(
+                    async move {
+                        let manager = devices.read().await.get(&mac).and_then(|d| d.get_aacp());
+                        if let Some(manager) = manager
+                            && let Err(e) = manager
+                                .send_control_command(ControlCommandIdentifiers::JitterBuffer, &[ms])
+                                .await
+                        {
+                            log::error!("Failed to request playback buffer: {e}");
+                        }
+                    },
+                    |_| Message::BluetoothMessage(BluetoothUIMessage::NoOp),
+                )
             }
             Message::StateChanged(mac, state) => {
                 self.device_states.insert(mac.clone(), state);
