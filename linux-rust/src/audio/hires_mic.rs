@@ -264,13 +264,12 @@ impl MicStatus {
         aacp_audio::demux_type58(sdu, |stamp, _| link.note_stamp(stamp));
     }
 
-    /// Start the stall timer for a new capture without counting the time since
-    /// the previous capture as a delivery gap.
+    /// Start the stall timer and fresh link stats for a new capture, so that
+    /// neither the time since the previous capture nor what that one lost
+    /// counts towards it.
     fn start_stall_timer(&self) {
         *self.last_sdu.lock().unwrap() = Some(Instant::now());
-        let mut link = self.link.lock().unwrap();
-        link.prev = None;
-        link.stamp = None;
+        *self.link.lock().unwrap() = LinkStats::default();
     }
 
     /// An audio SDU was dropped because the decode thread wasn't keeping up.
@@ -1635,9 +1634,17 @@ fn spawn_decode_thread(
                 }
             }
             status.set_level(0.0);
+            // What came after the last report, before the next capture resets it.
+            let (max_gap, late, dropped, skipped) = status.take_link_stats();
             info!(
-                "[audio] hi-res decode loop ended ({} frames, {} errors)",
-                frames, errors
+                "[audio] hi-res decode loop ended ({} frames, {} errors); since the last \
+                 report: max SDU gap {}ms, {} late, {} dropped, {} skipped AUs",
+                frames,
+                errors,
+                max_gap.as_millis(),
+                late,
+                dropped,
+                skipped
             );
         })
         .expect("failed to spawn hires-decode thread")
@@ -1793,6 +1800,10 @@ mod tests {
         status.start_stall_timer();
         status.mark_sdu(&sdu(&[180 * 100]));
         assert_eq!(status.take_link_stats().3, 0, "a new capture");
+        status.mark_sdu(&sdu(&[180 * 105]));
+        status.start_stall_timer();
+        status.mark_sdu(&sdu(&[180 * 200]));
+        assert_eq!(status.take_link_stats().3, 0, "left over from the previous capture");
     }
 
     #[test]
