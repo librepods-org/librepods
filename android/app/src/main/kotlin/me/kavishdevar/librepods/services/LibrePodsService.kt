@@ -693,20 +693,7 @@ class LibrePodsService: Service() {
 
                         if (islandWindow.isVisible) {
                             Log.d(TAG, "updating island window")
-                            val leftBattery = state.battery.find { it.component == BatteryComponent.LEFT }
-                            val rightBattery = state.battery.find { it.component == BatteryComponent.RIGHT }
-
-                            val leftLevel = leftBattery?.level ?: 0
-                            val rightLevel = rightBattery?.level ?: 0
-
-                            val displayBatteryLevel = when {
-                                leftLevel > 0 && rightLevel > 0 -> minOf(leftLevel, rightLevel)
-                                leftLevel > 0 -> leftLevel
-                                rightLevel > 0 -> rightLevel
-                                else -> 0
-                            }
-
-                            islandWindow.updateBattery(displayBatteryLevel)
+                            islandWindow.updateBattery(state.islandBattery())
                         }
 
                         if (proximityCardWindow.isVisible) proximityCardWindow.updateBatteries(state.battery)
@@ -980,13 +967,9 @@ class LibrePodsService: Service() {
 
                     Log.i(TAG, "Showing island for device ${device.macAddress.toRedactedString()}")
 
-                    val leftBattery = state.battery.find { it.component == BatteryComponent.LEFT }?.level ?: 0
-                    val rightBattery = state.battery.find { it.component == BatteryComponent.RIGHT }?.level ?: 0
-                    val batteryPercentage = leftBattery.coerceAtMost(rightBattery)
-
                     islandWindow.show(
                         name = metadata.name,
-                        batteryLevel = batteryPercentage,
+                        batteryLevel = state.islandBattery(),
                         type = type,
                         reversed = reversed,
                         otherDeviceName = otherDeviceName,
@@ -1498,6 +1481,10 @@ class LibrePodsService: Service() {
      */
     }
 }
+
+private fun AppleState.islandBattery(): Int = battery
+    .filter { it.component != BatteryComponent.CASE && it.level in 0..100 }
+    .minOfOrNull { it.level } ?: 0
 
 // TODO: move out of this file
 private enum class EarPresence { NONE, PARTIAL, FULL }
