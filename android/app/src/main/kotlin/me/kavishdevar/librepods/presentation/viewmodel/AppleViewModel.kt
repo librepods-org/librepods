@@ -18,6 +18,9 @@
 
 package me.kavishdevar.librepods.presentation.viewmodel
 
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -141,6 +144,16 @@ class AppleViewModel(
 
     fun disconnect() = device.disconnect()
     fun recordings(): List<Recording> = recordingRepository.recordings()
+
+    fun requestPlaybackBuffer(audio: AudioManager, ms: Int): Boolean {
+        if (ms != 30 && ms != 60 && ms != 150) return false
+        if (audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive) return false
+        val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        val output = audio.getAudioDevicesForAttributes(media).singleOrNull() ?: return false
+        if (output.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            !output.address.equals(device.macAddress.value, ignoreCase = true)) return false
+        return device.setControlCommand(ControlCommandIdentifier.JITTER_BUFFER, ms)
+    }
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: ByteArray): Boolean =
         device.setControlCommand(identifier, value)
