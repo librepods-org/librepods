@@ -21,3 +21,14 @@
 #-renamesourcefileattribute SourceFile
 
 -keep class me.kavishdevar.librepods.utils.KotlinModule { *; }
+
+# The shell process uses these platform classes from :privileged's compile-only framework.
+-dontwarn android.app.ActivityThread
+-dontwarn android.app.ContentProviderHolder
+-dontwarn android.app.ContextImpl
+-dontwarn android.app.IActivityManager
+-dontwarn android.bluetooth.BluetoothFrameworkInitializer
+-dontwarn android.content.IContentProvider
+-dontwarn android.media.MediaFrameworkPlatformInitializer
+-dontwarn android.media.MediaServiceManager
+-dontwarn android.os.BluetoothServiceManager

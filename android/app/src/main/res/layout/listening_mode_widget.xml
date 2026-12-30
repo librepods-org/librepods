@@ -1,16 +1,15 @@
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
     style="@style/Widget.LibrePods.AppWidget.Container"
-    android:id="@+id/listening_mode_widget"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:theme="@style/Theme.LibrePods.AppWidgetContainer"
-    tools:ignore="ContentDescription,NestedWeights">
+    android:theme="@style/Theme.LibrePods.AppWidgetContainer">
 
     <LinearLayout
-        android:id="@android:id/background"
+        style="@style/Widget.LibrePods.AppWidget.Container"
+        android:id="@+id/listening_mode_widget"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_margin="2dp"
         android:baselineAligned="false"
         android:orientation="horizontal">
 
@@ -18,38 +17,29 @@
             android:id="@+id/widget_off_button"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginVertical="12dp"
-            android:layout_marginStart="12dp"
             android:layout_marginEnd="2dp"
             android:layout_weight="1"
-            android:background="@drawable/shape_widget_button_start"
+            android:background="@drawable/shape_widget_button_middle"
             android:clickable="true"
             android:gravity="center"
             android:orientation="vertical">
 
-            <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:src="@drawable/ic_noise_cancellation"
-                android:tint="@color/white" />
-
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="0dp"
-                android:layout_weight="1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoSizeMaxTextSize="13sp"
+                android:autoSizeMinTextSize="10dp"
+                android:autoSizeTextType="uniform"
                 android:gravity="center"
-                android:shadowColor="@color/black"
-                android:shadowRadius="12"
+                android:maxLines="2"
                 android:text="@string/off"
-                android:textColor="@color/white"
-                android:textSize="12sp" />
+                android:textColor="@color/white" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/widget_transparency_button"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginVertical="12dp"
             android:layout_marginEnd="2dp"
             android:layout_weight="1"
             android:background="@drawable/shape_widget_button_middle"
@@ -58,30 +48,17 @@
             android:orientation="vertical">
 
             <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:src="@drawable/ic_transparency"
-                android:tint="@color/white" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:shadowColor="@color/black"
-                android:shadowRadius="12"
-                android:text="@string/transparency"
-                android:textColor="@color/white"
-                android:textSize="12sp"
-                tools:ignore="NestedWeights" />
+                style="@style/Widget.LibrePods.AppWidget.Icon"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:contentDescription="@string/transparency"
+                android:src="@drawable/ic_transparency" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/widget_adaptive_button"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginVertical="12dp"
-            android:layout_marginStart="2dp"
             android:layout_marginEnd="2dp"
             android:layout_weight="1"
             android:background="@drawable/shape_widget_button_middle"
@@ -90,55 +67,29 @@
             android:orientation="vertical">
 
             <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:src="@drawable/ic_adaptive"
-                android:textSize="12sp"
-                android:tint="@color/white" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:shadowColor="@color/black"
-                android:shadowRadius="12"
-                android:text="@string/adaptive"
-                android:textColor="@color/white"
-                android:textSize="12sp"
-                tools:ignore="NestedWeights" />
+                style="@style/Widget.LibrePods.AppWidget.Icon"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:contentDescription="@string/adaptive"
+                android:src="@drawable/ic_adaptive" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/widget_anc_button"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginVertical="12dp"
-            android:layout_marginStart="2dp"
-            android:layout_marginEnd="12dp"
             android:layout_weight="1"
-            android:background="@drawable/shape_widget_button_end"
+            android:background="@drawable/shape_widget_button_middle"
             android:clickable="true"
             android:gravity="center"
             android:orientation="vertical">
 
             <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:src="@drawable/ic_noise_cancellation"
-                android:tint="@color/white" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:shadowColor="@color/black"
-                android:shadowRadius="12"
-                android:text="@string/noise_cancellation"
-                android:textColor="@color/white"
-                android:textSize="12sp"
-                tools:ignore="NestedWeights" />
+                style="@style/Widget.LibrePods.AppWidget.Icon"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:contentDescription="@string/noise_cancellation"
+                android:src="@drawable/ic_noise_cancellation" />
         </LinearLayout>
     </LinearLayout>
 </RelativeLayout>
