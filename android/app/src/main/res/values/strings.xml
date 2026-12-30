@@ -14,6 +14,12 @@
     <string name="case_alt">Case</string>
     <string name="test">Test</string>
     <string name="name">Name</string>
+    <string name="playback_buffer">Playback buffer (experimental)</string>
+    <string name="playback_buffer_hint">Pause playback before choosing. Shorter buffers can reduce delay but may cause dropouts. The setting can persist on the AirPods. Choose Normal to reset it.</string>
+    <string name="buffer_normal">Normal · 150 ms</string>
+    <string name="buffer_balanced">Balanced · 60 ms</string>
+    <string name="buffer_gaming">Gaming · 30 ms</string>
+    <string name="buffer_failed">Request not sent. Use these AirPods for media, pause playback and end any active call.</string>
     <string name="listening_mode">Listening Mode</string>
     <string name="off">Off</string>
     <string name="transparency">Transparency</string>
