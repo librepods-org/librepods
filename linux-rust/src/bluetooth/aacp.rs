@@ -1650,7 +1650,7 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>, send_failed: Arc<
                 // Forward audio SDUs to the audio thread, leaving control SDUs for the control thread.
                 if crate::bluetooth::aacp_audio::is_audio(data) {
                     // Device-level liveness for the hi-res stall watchdog.
-                    manager.mic_status.mark_sdu();
+                    manager.mic_status.mark_sdu(data);
                     let audio_tx = manager.audio_tx.lock().unwrap().clone();
                     if let Some(tx) = audio_tx {
                         if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(data.to_vec()) {
@@ -1894,10 +1894,10 @@ mod tests {
         sdu.extend_from_slice(&[0, 0, 0, 0, 1, 0xCC]);
         sdu.extend_from_slice(&[0, 0, 0, 0, 200, 0xDD]);
         let mut aus = Vec::new();
-        assert_eq!(demux_type58(&sdu, |au| aus.push(au.to_vec())), 2);
+        assert_eq!(demux_type58(&sdu, |_, au| aus.push(au.to_vec())), 2);
         assert_eq!(aus, vec![vec![0xAA, 0xBB], vec![0xCC]]);
         for len in 0..sdu.len() {
-            demux_type58(&sdu[..len], |_| {});
+            demux_type58(&sdu[..len], |_, _| {});
         }
     }
 

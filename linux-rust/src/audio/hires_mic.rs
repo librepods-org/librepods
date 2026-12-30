@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle as TokioHandle;
 
 use crate::audio::eld::{ELD_CHANNELS, ELD_FRAME_SAMPLES, ELD_SAMPLE_RATE, EldDecoder};
+use crate::bluetooth::aacp_audio::TYPE58_STAMP_STEP;
 use crate::audio::card::NOT_WORN_GRACE;
 use crate::audio::output::{self, Adopted, Output, VirtualMic};
 use crate::bluetooth::aacp::AACPManager;
@@ -191,6 +192,24 @@ struct LinkStats {
     late: u32,
     /// SDUs dropped because the decode thread fell behind.
     dropped: u32,
+    /// Stamp of the last AU that arrived.
+    stamp: Option<u32>,
+    /// AUs missing from the stamps: audio that never reached us, as opposed
+    /// to `late` (it came, after a pause).
+    skipped: u32,
+}
+
+impl LinkStats {
+    fn note_stamp(&mut self, stamp: u32) {
+        if let Some(prev) = self.stamp.replace(stamp) {
+            let step = stamp.wrapping_sub(prev);
+            // A step of half the range or more is the stamp going backwards.
+            if step < u32::MAX / 2 {
+                let missing = (step / TYPE58_STAMP_STEP).saturating_sub(1);
+                self.skipped = self.skipped.saturating_add(missing);
+            }
+        }
+    }
 }
 
 impl MicStatus {
@@ -230,7 +249,7 @@ impl MicStatus {
     }
 
     /// Record that an audio SDU just arrived from the device.
-    pub fn mark_sdu(&self) {
+    pub fn mark_sdu(&self, sdu: &[u8]) {
         let now = Instant::now();
         *self.last_sdu.lock().unwrap() = Some(now);
         let mut link = self.link.lock().unwrap();
@@ -241,13 +260,17 @@ impl MicStatus {
                 link.late += 1;
             }
         }
+        // Checked on arrival, so SDUs that LibrePods drops later don't count.
+        aacp_audio::demux_type58(sdu, |stamp, _| link.note_stamp(stamp));
     }
 
     /// Start the stall timer for a new capture without counting the time since
     /// the previous capture as a delivery gap.
     fn start_stall_timer(&self) {
         *self.last_sdu.lock().unwrap() = Some(Instant::now());
-        self.link.lock().unwrap().prev = None;
+        let mut link = self.link.lock().unwrap();
+        link.prev = None;
+        link.stamp = None;
     }
 
     /// An audio SDU was dropped because the decode thread wasn't keeping up.
@@ -256,12 +279,13 @@ impl MicStatus {
     }
 
     /// Return the stats since the last call and start a new period.
-    fn take_link_stats(&self) -> (Duration, u32, u32) {
+    fn take_link_stats(&self) -> (Duration, u32, u32, u32) {
         let mut link = self.link.lock().unwrap();
-        let out = (link.max_gap, link.late, link.dropped);
+        let out = (link.max_gap, link.late, link.dropped, link.skipped);
         link.max_gap = Duration::ZERO;
         link.late = 0;
         link.dropped = 0;
+        link.skipped = 0;
         out
     }
 
@@ -720,15 +744,16 @@ async fn monitor_loop(
                              retrying the AirPods stream slowly"
                         );
                     }
-                    let (_, late, dropped) = status.take_link_stats();
+                    let (_, late, dropped, skipped) = status.take_link_stats();
                     warn!(
                         "[hires] no audio from device for {}ms, restarting capture \
                          (attempt {}, next restart no sooner than {}s; {} late SDUs, \
-                         {} dropped by LibrePods since the last report)",
+                         {} skipped AUs, {} dropped by LibrePods since the last report)",
                         stalled_for.unwrap_or_default().as_millis(),
                         restarts.failed,
                         restarts.next_at.saturating_duration_since(Instant::now()).as_secs(),
                         late,
+                        skipped,
                         dropped
                     );
                     stop_capture(capture.take().unwrap(), &aacp).await;
@@ -1557,7 +1582,7 @@ fn spawn_decode_thread(
                     );
                 }
                 pcm.clear();
-                aacp_audio::demux_type58(&sdu, |au| match decoder.decode(au, &mut pcm) {
+                aacp_audio::demux_type58(&sdu, |_, au| match decoder.decode(au, &mut pcm) {
                     Some(_) => frames += 1,
                     None => {
                         // insert a silent frame
@@ -1592,10 +1617,11 @@ fn spawn_decode_thread(
                     let now = Instant::now();
                     let wall = report_at.map(|t| now - t);
                     report_at = Some(now);
-                    let (max_gap, late, dropped) = status.take_link_stats();
+                    let (max_gap, late, dropped, skipped) = status.take_link_stats();
                     info!(
                         "[audio] {} frames ({:.0}s), {} errors, level {:.2}; last 400 in {}, \
-                         max SDU gap {}ms, {} late, {} dropped",
+                         max SDU gap {}ms, {} late, {} dropped, \
+                         {} skipped AUs",
                         frames,
                         secs,
                         errors,
@@ -1603,7 +1629,8 @@ fn spawn_decode_thread(
                         wall.map_or("-".to_string(), |w| format!("{:.1}s", w.as_secs_f64())),
                         max_gap.as_millis(),
                         late,
-                        dropped
+                        dropped,
+                        skipped
                     );
                 }
             }
@@ -1746,6 +1773,29 @@ mod tests {
     }
 
     #[test]
+    fn missing_stamps_count_as_skipped_units() {
+        // One SDU: 22-byte header, then an empty AU for each stamp.
+        let sdu = |stamps: &[u32]| {
+            let mut sdu = vec![0; 22];
+            for stamp in stamps {
+                sdu.extend_from_slice(&stamp.to_le_bytes());
+                sdu.push(0);
+            }
+            sdu
+        };
+        let status = MicStatus::new();
+        status.mark_sdu(&sdu(&[u32::MAX - 179, 0, 180]));
+        assert_eq!(status.take_link_stats().3, 0, "contiguous across the wrap");
+        status.mark_sdu(&sdu(&[180 * 4, 180 * 5]));
+        assert_eq!(status.take_link_stats().3, 2, "gap between SDUs");
+        status.mark_sdu(&sdu(&[0, 180]));
+        assert_eq!(status.take_link_stats().3, 0, "going backwards");
+        status.start_stall_timer();
+        status.mark_sdu(&sdu(&[180 * 100]));
+        assert_eq!(status.take_link_stats().3, 0, "a new capture");
+    }
+
+    #[test]
     fn a_new_stream_gets_longer_to_deliver_its_first_audio() {
         use std::time::Instant;
         let status = MicStatus::new();
@@ -1755,7 +1805,7 @@ mod tests {
         *status.last_sdu.lock().unwrap() = Some(ago);
         assert_eq!(status.stalled_for(), None);
         // The same silence after audio had been arriving is a stall.
-        status.mark_sdu();
+        status.mark_sdu(&[]);
         *status.last_sdu.lock().unwrap() = Some(ago);
         assert!(status.stalled_for().is_some());
     }

@@ -9,6 +9,10 @@ fn u16le(b: &[u8], off: usize) -> u16 {
     (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
+/// How far the stamp in front of each AU advances from one AU to the next: one
+/// 7.5 ms frame on a 24 kHz clock. Seen in captures, not documented by Apple.
+pub const TYPE58_STAMP_STEP: u32 = 180;
+
 /// Predicate for 0x58 *audio* frames (subtype 0x0001)
 #[inline]
 pub fn is_audio(sdu: &[u8]) -> bool {
@@ -19,9 +23,10 @@ pub fn is_audio(sdu: &[u8]) -> bool {
         && u16le(sdu, 6) == 0x0001
 }
 
-/// Walk the sub-frames of one 0x58 audio SDU, invoking `emit` per AAC-ELD AU.
+/// Walk the sub-frames of one 0x58 audio SDU, invoking `emit` with each AAC-ELD AU's
+/// stamp and bytes.
 /// Returns the number of AUs emitted
-pub fn demux_type58(sdu: &[u8], mut emit: impl FnMut(&[u8])) -> usize {
+pub fn demux_type58(sdu: &[u8], mut emit: impl FnMut(u32, &[u8])) -> usize {
     let mut off = TYPE58_HEADER_LEN;
     let mut n = 0;
 
@@ -33,7 +38,8 @@ pub fn demux_type58(sdu: &[u8], mut emit: impl FnMut(&[u8])) -> usize {
         if end > sdu.len() {
             break;
         }
-        emit(&sdu[start..end]);
+        let stamp = u32::from_le_bytes([sdu[off], sdu[off + 1], sdu[off + 2], sdu[off + 3]]);
+        emit(stamp, &sdu[start..end]);
         n += 1;
         off = end;
     }
