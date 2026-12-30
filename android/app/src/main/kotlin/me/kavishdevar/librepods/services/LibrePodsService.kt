@@ -99,9 +99,6 @@ class LibrePodsService: Service() {
 
     private val serviceCoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    val irkMap = mutableMapOf<MacAddress, ByteArray>()
-    val encKeyMap = mutableMapOf<MacAddress, ByteArray>()
-
     private val eldDecoder = EldDecoder()
 
     private val wavWriters = mutableMapOf<Recording, WavWriter>()
@@ -131,10 +128,7 @@ class LibrePodsService: Service() {
             scanMode = ScanSettings.SCAN_MODE_BALANCED,
             reportDelay = 500L,
 
-            getDevices = { devices.value },
-
-            irkMap = irkMap,
-            encKeyMap = encKeyMap
+            getDevices = { devices.value }
         )
     }
 
@@ -517,15 +511,13 @@ class LibrePodsService: Service() {
                     // load irk at the earliest so we can start parsing
                     val irk = entity.cache.magicKeys[MagicKeyType.IRK]
                     if (irk != null) {
-                        irkMap[device.macAddress] = irk
-                        bleManager.updateIrkMap(irkMap)
+                        bleManager.updateIrk(device.macAddress, irk)
                         Log.d(TAG, "Loaded IRK for device ${device.macAddress.toRedactedString()}")
                     }
 
                     val encKey = entity.cache.magicKeys[MagicKeyType.ENC_KEY]
                     if (encKey != null) {
-                        encKeyMap[device.macAddress] = encKey
-                        bleManager.updateEncKeyMap(encKeyMap)
+                        bleManager.updateEncKey(device.macAddress, encKey)
                         Log.d(TAG, "Loaded ENC_KEY for device ${device.macAddress.toRedactedString()}")
                     }
 
@@ -701,20 +693,7 @@ class LibrePodsService: Service() {
 
                         if (islandWindow.isVisible) {
                             Log.d(TAG, "updating island window")
-                            val leftBattery = state.battery.find { it.component == BatteryComponent.LEFT }
-                            val rightBattery = state.battery.find { it.component == BatteryComponent.RIGHT }
-
-                            val leftLevel = leftBattery?.level ?: 0
-                            val rightLevel = rightBattery?.level ?: 0
-
-                            val displayBatteryLevel = when {
-                                leftLevel > 0 && rightLevel > 0 -> minOf(leftLevel, rightLevel)
-                                leftLevel > 0 -> leftLevel
-                                rightLevel > 0 -> rightLevel
-                                else -> 0
-                            }
-
-                            islandWindow.updateBattery(displayBatteryLevel)
+                            islandWindow.updateBattery(state.islandBattery())
                         }
 
                         if (proximityCardWindow.isVisible) proximityCardWindow.updateBatteries(state.battery)
@@ -988,13 +967,9 @@ class LibrePodsService: Service() {
 
                     Log.i(TAG, "Showing island for device ${device.macAddress.toRedactedString()}")
 
-                    val leftBattery = state.battery.find { it.component == BatteryComponent.LEFT }?.level ?: 0
-                    val rightBattery = state.battery.find { it.component == BatteryComponent.RIGHT }?.level ?: 0
-                    val batteryPercentage = leftBattery.coerceAtMost(rightBattery)
-
                     islandWindow.show(
                         name = metadata.name,
-                        batteryLevel = batteryPercentage,
+                        batteryLevel = state.islandBattery(),
                         type = type,
                         reversed = reversed,
                         otherDeviceName = otherDeviceName,
@@ -1506,6 +1481,10 @@ class LibrePodsService: Service() {
      */
     }
 }
+
+private fun AppleState.islandBattery(): Int = battery
+    .filter { it.component != BatteryComponent.CASE && it.level in 0..100 }
+    .minOfOrNull { it.level } ?: 0
 
 // TODO: move out of this file
 private enum class EarPresence { NONE, PARTIAL, FULL }
