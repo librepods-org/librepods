@@ -499,6 +499,23 @@ pub fn airpods_view<'a>(
                         style
                     })
             ];
+            if matches!(
+                airpods_info.model_number.as_str(),
+                "A3063" | "A3064" | "A3065"
+            ) {
+                let request = |ms| {
+                    button(text(format!("{ms} ms")))
+                        .on_press(Message::RequestPlaybackBuffer(mac_information.clone(), ms))
+                };
+                information_col = information_col.push(
+                    column![
+                        text("Playback buffer (experimental)"),
+                        text("Pause playback first. Use 150 ms to restore the normal buffer.").size(14),
+                        row![request(150), request(60), request(30)].spacing(8),
+                    ]
+                    .spacing(8),
+                );
+            }
         } else {
             error!(
                 "Expected AirPodsInformation for device {}, got something else",

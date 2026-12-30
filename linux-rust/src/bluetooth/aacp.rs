@@ -52,6 +52,7 @@ pub struct ControlCommandStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ControlCommandIdentifiers {
     MicMode = 0x01,
+    JitterBuffer = 0x0B,
     ButtonSendMode = 0x05,
     VoiceTrigger = 0x12,
     SingleClickMode = 0x14,
@@ -92,6 +93,7 @@ impl ControlCommandIdentifiers {
     fn from_u8(value: u8) -> Option<Self> {
         match value {
             0x01 => Some(Self::MicMode),
+            0x0B => Some(Self::JitterBuffer),
             0x05 => Some(Self::ButtonSendMode),
             0x12 => Some(Self::VoiceTrigger),
             0x14 => Some(Self::SingleClickMode),
@@ -131,6 +133,19 @@ impl ControlCommandIdentifiers {
     }
 }
 
+#[cfg(test)]
+mod playback_buffer_tests {
+    use super::ControlCommandIdentifiers;
+
+    #[test]
+    fn playback_buffer_id() {
+        assert_eq!(
+            ControlCommandIdentifiers::from_u8(0x0B),
+            Some(ControlCommandIdentifiers::JitterBuffer)
+        );
+    }
+}
+
 impl std::fmt::Display for ControlCommandIdentifiers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
@@ -146,6 +161,7 @@ impl std::fmt::Display for ControlCommandIdentifiers {
             ControlCommandIdentifiers::OneBudAncMode => "One Bud ANC Mode",
             ControlCommandIdentifiers::CrownRotationDirection => "Crown Rotation Direction",
             ControlCommandIdentifiers::ListeningMode => "Listening Mode",
+            ControlCommandIdentifiers::JitterBuffer => "Playback Buffer",
             ControlCommandIdentifiers::AutoAnswerMode => "Auto Answer Mode",
             ControlCommandIdentifiers::ChimeVolume => "Chime Volume",
             ControlCommandIdentifiers::VolumeSwipeInterval => "Volume Swipe Interval",
