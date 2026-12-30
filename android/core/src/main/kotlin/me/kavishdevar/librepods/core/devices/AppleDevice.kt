@@ -89,7 +89,10 @@ class AppleDevice(
     // should use applestate.state which gives the actual state from proximity instead of creating our own ConnectionSTate.AVAILABLE... well
     internal fun updateConnectionState(
         connectionState: ConnectionState
-    ) = _connectionState.update { connectionState }
+    ) = _connectionState.update { current ->
+        // A late BLE callback must not overwrite an in-flight connection.
+        if (current == ConnectionState.DISCONNECTED || current == ConnectionState.AVAILABLE) connectionState else current
+    }
 
     internal inline fun updateState(
         transform: (AppleState) -> AppleState
@@ -132,53 +135,61 @@ class AppleDevice(
                 name = bluetoothDevice.alias ?: bluetoothDevice.name ?: "Unknown"
             )
         }
-
-        if (currentState == ConnectionState.AVAILABLE) {
-            connect()
-        }
     }
 
     override fun connect(): Boolean {
-        _connectionState.update {
-            ConnectionState.CONNECTING
+        val socket = synchronized(aacp) {
+            val state = _connectionState.value
+            if (state != ConnectionState.DISCONNECTED && state != ConnectionState.AVAILABLE) {
+                return state == ConnectionState.CONNECTED
+            }
+            val channel = aacp.prepareSocket()
+            _connectionState.value = if (channel == null) ConnectionState.DISCONNECTED else ConnectionState.CONNECTING
+            channel ?: return false
         }
 
-        val success = aacp.connect() // && att.connect()
+        // A disconnect must be able to close the socket while connect() blocks.
+        val success = aacp.connect(socket)
+        synchronized(aacp) {
+            if (!aacp.ownsSocket(socket) || _connectionState.value != ConnectionState.CONNECTING) return false
+            _connectionState.value = if (success) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED
+            if (!success) return false
+            _connectionNumber.update { it + 1 }
+        }
 
         CoroutineScope(Dispatchers.IO).launch {
+            // StateFlow.update can run its transform again if another packet arrives.
+            val loudSound = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)
+            val transparency = readATTCharacteristic(ATTHandle.TRANSPARENCY)
+            val hearingAid = readATTCharacteristic(ATTHandle.HEARING_AID)
             _state.update {
+                if (!aacp.ownsSocket(socket)) return@update it
                 it.copy(
-                    loudSoundReductionEnabled = readATTCharacteristic(ATTHandle.LOUD_SOUND_REDUCTION)?.getOrNull(0)?.toInt() == 1,
-                    transparencyData = readATTCharacteristic(ATTHandle.TRANSPARENCY)?: byteArrayOf(),
-                    hearingAidData = readATTCharacteristic(ATTHandle.HEARING_AID)?: byteArrayOf()
+                    loudSoundReductionEnabled = loudSound?.getOrNull(0)?.toInt() == 1,
+                    transparencyData = transparency ?: byteArrayOf(),
+                    hearingAidData = hearingAid ?: byteArrayOf()
                 )
             }
         }
 
-        _connectionState.update {
-            if (success) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED
-        }
-        _connectionNumber.update {
-            it + 1
-        }
-
-        return success
+        return true
     }
 
-    override fun disconnect() {
+    override fun disconnect(disconnectBluetooth: Boolean) {
+        synchronized(aacp) {
+            if (_connectionState.value == ConnectionState.DISCONNECTING) return
+            _connectionState.value = ConnectionState.DISCONNECTING
+        }
         _state.update {
             it.copy(
                 lastDisconnected = System.currentTimeMillis()
             )
         }
-        _connectionState.update {
-            ConnectionState.DISCONNECTING
-        }
 
         aacp.disconnect()
 //        att.disconnect()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+        if (disconnectBluetooth && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
             try {
                 bluetoothDevice.disconnect()
             } catch (e: Exception) {
