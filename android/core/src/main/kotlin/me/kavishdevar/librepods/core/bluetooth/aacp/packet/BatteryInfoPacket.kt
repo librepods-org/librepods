@@ -35,7 +35,6 @@ data class BatteryInfoPacket(
                 val levelByte = payload[offset + 2]
                 val level = levelByte.toInt()
                 val statusByte = payload[offset + 3]
-                // A case can report status 0x03 alongside valid earbud readings.
                 val status = BatteryStatus.fromAirPodsByteOrNull(statusByte)
                 if (status != null) {
                     batteries.add(Battery(component, level, status, BatterySource.AACP, System.currentTimeMillis()))
