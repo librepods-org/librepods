@@ -84,6 +84,7 @@ class IslandWindow(
     private var reversed by mutableStateOf(false)
     private var otherDeviceName by mutableStateOf(null as String?)
 
+    private var showAdaptive by mutableStateOf(true)
     private var showOffListeningMode by mutableStateOf(false)
     private var noiseControlModeValue by mutableIntStateOf(4)
     private var adaptiveStrength by mutableIntStateOf(30)
@@ -187,13 +188,14 @@ class IslandWindow(
         onAdaptiveStrengthChanged: (Int) -> Unit = this.onAdaptiveStrengthChanged,
 
         forcedState: IslandState? = null,
-        keepOpen: Boolean = false
+        keepOpen: Boolean = false,
+        showAdaptive: Boolean = this.showAdaptive
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             Handler(Looper.getMainLooper()).post {
                 show(name, batteryLevel, type, reversed, otherDeviceName, onReverseAction,
                     openApp, showOffListeningMode, noiseControlModeValue, onNoiseControlModeChanged,
-                    adaptiveStrength, onAdaptiveStrengthChanged, forcedState, keepOpen)
+                    adaptiveStrength, onAdaptiveStrengthChanged, forcedState, keepOpen, showAdaptive)
             }
             return
         }
@@ -209,6 +211,7 @@ class IslandWindow(
 
         this.openApp = openApp
 
+        this.showAdaptive = showAdaptive
         this.showOffListeningMode = showOffListeningMode
         this.noiseControlModeValue = noiseControlModeValue
         this.adaptiveStrength = adaptiveStrength
@@ -323,6 +326,7 @@ class IslandWindow(
                         onClosed = { cleanupAndRemoveView() },
                         resetTimer = { resetTimer() },
 
+                        showAdaptive = showAdaptive,
                         showOffListeningMode = showOffListeningMode,
                         noiseControlModeValue = noiseControlModeValue,
                         onNoiseControlModeChanged = this@IslandWindow.onNoiseControlModeChanged,

@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffol
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.data.app.NightTheme
+import me.kavishdevar.librepods.presentation.widgets.NoiseControlWidget
 import me.kavishdevar.librepods.services.LibrePodsService
 
 class NoiseControlWidgetConfigurationActivity: ComponentActivity() {
@@ -124,17 +126,20 @@ class NoiseControlWidgetConfigurationActivity: ComponentActivity() {
 
                         val widgetConfig = widgetConfigs.find { config -> config.appWidgetId == appWidgetId }
 
+                        var selection by remember { mutableStateOf<MacAddress?>(null) }
+                        val picked = selection ?: widgetConfig?.macAddress
                         WidgetDevicePickerContent(
                             devices = devices,
-                            pickedDevice = widgetConfig?.macAddress,
-                            onDevicePicked = { macAddress ->
-                                val config = widgetConfig?.copy(macAddress = macAddress) ?: WidgetConfigEntity(
-                                    appWidgetId = appWidgetId,
-                                    macAddress = macAddress
-                                )
-                                widgetConfigRepository.setWidgetConfig(config)
-                            },
+                            pickedDevice = picked,
+                            onDevicePicked = { selection = it },
                             onDoneClicked = {
+                                if (picked == null) return@WidgetDevicePickerContent
+                                widgetConfigRepository.setWidgetConfig(WidgetConfigEntity(appWidgetId, picked))
+                                val context = this@NoiseControlWidgetConfigurationActivity
+                                NoiseControlWidget.update(
+                                    context, AppWidgetManager.getInstance(context), appWidgetId,
+                                    LibrePodsService.listeningModes.value.find { it.address == picked }
+                                )
                                 val resultValue = Intent().apply {
                                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                                 }
