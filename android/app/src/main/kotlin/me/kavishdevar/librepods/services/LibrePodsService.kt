@@ -43,6 +43,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -120,6 +123,14 @@ class LibrePodsService: Service() {
 
     private val heartRateRepository by lazy {
         (application as LibrePodsApplication).heartRateRepository
+    }
+
+    private val leftBehindMonitor by lazy {
+        (application as LibrePodsApplication).leftBehindMonitor
+    }
+
+    private val ownerKeepAliveManager by lazy {
+        (application as LibrePodsApplication).ownerKeepAliveManager
     }
 
 
@@ -265,12 +276,19 @@ class LibrePodsService: Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
 
         observeAppSettings()
 
         registerBluetoothReceivers()
 
         loadDevices()
+
+        val initialConnectedApple = devices.value.values
+            .filterIsInstance<AppleDevice>()
+            .firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
+        leftBehindMonitor.onServiceStarted(initialConnectedApple)
+        ownerKeepAliveManager.onServiceStarted()
 
         bleManager.start()
 
@@ -340,6 +358,9 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        instance = null
+        leftBehindMonitor.onServiceDestroyed()
+        ownerKeepAliveManager.onServiceDestroyed()
         unregisterBluetoothReceivers()
         bleManager.stop()
         serviceCoroutineScope.cancel("Service stopped")
@@ -559,12 +580,40 @@ class LibrePodsService: Service() {
                 observeAppleSettings(device)
                 observeAppleMetadata(device)
                 observeAppleMicrophoneFrames(device)
+                observeLeftBehind(device)
             }
         }
 
         if (device != null) observeConnectionState(device)
 
         return device
+    }
+
+    private fun observeLeftBehind(device: AppleDevice) {
+        serviceCoroutineScope.launch {
+            var previousConnection: ConnectionState? = null
+            combine(
+                device.connectionState,
+                device.state.map { it.componentState to it.battery }.distinctUntilChanged()
+            ) { connection, _ -> connection }
+                .collect { connection ->
+                    val wasConnected = previousConnection == ConnectionState.CONNECTED
+                    val nowConnected = connection == ConnectionState.CONNECTED
+                    previousConnection = connection
+                    when {
+                        !wasConnected && nowConnected -> {
+                            leftBehindMonitor.onDeviceConnected(device)
+                            ownerKeepAliveManager.onDeviceConnected(device)
+                        }
+                        wasConnected && !nowConnected -> {
+                            leftBehindMonitor.onDeviceDisconnected(device)
+                            ownerKeepAliveManager.onDeviceDisconnected(device)
+                        }
+                        nowConnected -> leftBehindMonitor.onBudStateUpdated(device)
+                    }
+                    ownerKeepAliveManager.onDeviceStateUpdated(device)
+                }
+        }
     }
 
     fun observeConnectionState(device: Device<*, *, *>) {
@@ -1227,8 +1276,34 @@ class LibrePodsService: Service() {
                 device?.state?.value?.battery?.find { it.component == BatteryComponent.LEFT }
             val rightBattery =
                 device?.state?.value?.battery?.find { it.component == BatteryComponent.RIGHT }
-            val caseBattery =
+            val liveCaseBattery =
                 device?.state?.value?.battery?.find { it.component == BatteryComponent.CASE }
+            val bestCaseReading = (application as? LibrePodsApplication)
+                ?.ownerKeepAliveManager?.bestExactCaseBattery()
+            val caseBattery = when {
+                liveCaseBattery != null &&
+                    liveCaseBattery.level in 1..100 &&
+                    liveCaseBattery.status != BatteryStatus.DISCONNECTED &&
+                    (bestCaseReading == null || liveCaseBattery.timestamp >= bestCaseReading.timestampMs) ->
+                    liveCaseBattery
+                bestCaseReading != null && bestCaseReading.isExact ->
+                    me.kavishdevar.librepods.core.devices.Battery(
+                        component = BatteryComponent.CASE,
+                        level = bestCaseReading.percent!!,
+                        status = if (bestCaseReading.chargingStatus == BatteryStatus.DISCONNECTED) {
+                            BatteryStatus.NOT_CHARGING
+                        } else {
+                            bestCaseReading.chargingStatus
+                        },
+                        source = if (bestCaseReading.source == me.kavishdevar.librepods.findmy.CaseBatterySource.AAP) {
+                            me.kavishdevar.librepods.core.devices.BatterySource.AACP
+                        } else {
+                            me.kavishdevar.librepods.core.devices.BatterySource.CASE_ADVERT
+                        },
+                        timestamp = bestCaseReading.timestampMs
+                    )
+                else -> liveCaseBattery
+            }
 
             it.setTextViewText(R.id.left_battery_widget, leftBattery?.let {
                 "${it.level}%"
@@ -1285,6 +1360,12 @@ class LibrePodsService: Service() {
             }
         }
         appWidgetManager.updateAppWidget(widgetIds, remoteViews)
+    }
+
+    companion object {
+        @Volatile
+        var instance: LibrePodsService? = null
+            private set
     }
 
     private fun processComponentStateChange(

@@ -49,6 +49,7 @@ import com.google.android.play.core.review.ReviewManagerFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.LibrePodsApplication
+import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.data.app.Design
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.data.app.NightTheme
@@ -74,9 +75,39 @@ class MainActivity: ComponentActivity() {
 
     val appDataRepository by lazy { (application as LibrePodsApplication).appDataRepository }
 
+    private val findMyDeepLink = kotlinx.coroutines.flow.MutableStateFlow<me.kavishdevar.librepods.presentation.components.apple.FindMyFocusTarget?>(null)
+    private val openFindMyFromIntent = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(me.kavishdevar.librepods.findmy.LeftBehindMonitor.EXTRA_OPEN_FIND_MY, false)) {
+            openFindMyFromIntent.value = true
+            val hasLat = intent.hasExtra(me.kavishdevar.librepods.findmy.LeftBehindMonitor.EXTRA_FOCUS_LAT)
+            val hasLng = intent.hasExtra(me.kavishdevar.librepods.findmy.LeftBehindMonitor.EXTRA_FOCUS_LNG)
+            findMyDeepLink.value = if (hasLat && hasLng) {
+                me.kavishdevar.librepods.presentation.components.apple.FindMyFocusTarget(
+                    latitude = intent.getDoubleExtra(me.kavishdevar.librepods.findmy.LeftBehindMonitor.EXTRA_FOCUS_LAT, 0.0),
+                    longitude = intent.getDoubleExtra(me.kavishdevar.librepods.findmy.LeftBehindMonitor.EXTRA_FOCUS_LNG, 0.0),
+                    label = intent.getStringExtra(me.kavishdevar.librepods.findmy.LeftBehindMonitor.EXTRA_FOCUS_LABEL)
+                        ?: getString(R.string.find_my_last_seen),
+                    triggerFetch = intent.getBooleanExtra(me.kavishdevar.librepods.findmy.LeftBehindMonitor.EXTRA_TRIGGER_FETCH, false)
+                )
+            } else {
+                null
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingIntent(intent)
 
         setContent {
             val settings by appDataRepository.settings.collectAsState()
@@ -138,7 +169,19 @@ class MainActivity: ComponentActivity() {
 //                windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 //                windowInsetsController.hide(WindowInsetsCompat.Type.statusBars())
 
-                    Main()
+                    val showDeepLinkFindMy by openFindMyFromIntent.collectAsState()
+                    val deepLinkFocus by findMyDeepLink.collectAsState()
+                    if (showDeepLinkFindMy) {
+                        me.kavishdevar.librepods.presentation.components.apple.FindMyGateway(
+                            onClose = {
+                                openFindMyFromIntent.value = false
+                                findMyDeepLink.value = null
+                            },
+                            initialFocus = deepLinkFocus
+                        )
+                    } else {
+                        Main()
+                    }
                 }
             }
         }

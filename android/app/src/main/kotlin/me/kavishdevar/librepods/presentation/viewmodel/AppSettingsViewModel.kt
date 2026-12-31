@@ -6,12 +6,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.billing.BillingManager
-import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
+import me.kavishdevar.librepods.findmy.CaseChargingSoundsController
 import me.kavishdevar.librepods.repository.AppDataRepository
 import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
+import me.kavishdevar.librepods.utils.XposedState
 
 data class AppUiState(
     val state: AppStateEntity = AppStateEntity(),
@@ -28,11 +30,9 @@ class AppSettingsViewModel(
     private val appDataRepository: AppDataRepository,
 ) : ViewModel() {
 
-    private val xposedRemotePref = XposedRemotePrefProvider.create()
-
-    private val vendorIdHook = MutableStateFlow(
-        xposedRemotePref.getBoolean("vendor_id_hook", false)
-    )
+    init {
+        XposedState.refreshRemotePrefs()
+    }
 
     private var _showResetDialog = MutableStateFlow(false)
 
@@ -44,10 +44,10 @@ class AppSettingsViewModel(
     }
 
     private val extras = combine(
-        vendorIdHook,
+        XposedState.vendorIdHookFlow,
         LibrePodsAccessibilityService.instance,
-    ) {
-        Pair(vendorIdHook, LibrePodsAccessibilityService.instance)
+    ) { vendorIdHookEnabled, accessibilityService ->
+        Pair(vendorIdHookEnabled, accessibilityService)
     }
 
     val uiState = combine(
@@ -55,13 +55,13 @@ class AppSettingsViewModel(
         BillingManager.provider.isPremium,
         extras,
         _showResetDialog
-    ) { (state, settings), isPremium, (vendorIdHook, accessibilityService), _showResetDialog ->
+    ) { (state, settings), isPremium, (vendorIdHookEnabled, accessibilityService), _showResetDialog ->
         AppUiState(
             state = state,
             settings = settings,
             isPremium = isPremium,
-            vendorIdHook = vendorIdHook.value,
-            accessibilityServiceAvailable = accessibilityService.value != null,
+            vendorIdHook = vendorIdHookEnabled,
+            accessibilityServiceAvailable = accessibilityService != null,
             showResetDialog = _showResetDialog
         )
     }.stateIn(
@@ -71,7 +71,7 @@ class AppSettingsViewModel(
             state = appDataRepository.state.value,
             settings = appDataRepository.settings.value,
             isPremium = BillingManager.provider.isPremium.value,
-            vendorIdHook = vendorIdHook.value,
+            vendorIdHook = XposedState.isVendorIdHookEnabled,
             accessibilityServiceAvailable = LibrePodsAccessibilityService.instance.value != null,
             showResetDialog = _showResetDialog.value
         )
@@ -86,8 +86,11 @@ class AppSettingsViewModel(
     ) = appDataRepository.updateState(transform)
 
     fun setVendorIdHook(enabled: Boolean) {
-        xposedRemotePref.putBoolean("vendor_id_hook", enabled)
-        vendorIdHook.value = enabled
+        XposedState.setVendorIdHook(enabled)
+        LibrePodsApplication.instance?.let { app ->
+            app.ownerKeepAliveManager.refreshPrerequisites()
+            CaseChargingSoundsController.getInstance(app).refreshPrerequisites()
+        }
     }
 
     fun showResetDialog() {

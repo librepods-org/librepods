@@ -23,4 +23,5 @@ dependencyResolutionManagement {
 rootProject.name = "LibrePods"
 include(":app")
 include(":core")
+include(":findmy")
 include(":privileged")

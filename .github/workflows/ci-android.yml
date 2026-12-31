@@ -37,6 +37,9 @@ jobs:
         with:
           distribution: zulu
           java-version: 21
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
       - name: Mount Gradle Cache
         uses: useblacksmith/stickydisk@v1

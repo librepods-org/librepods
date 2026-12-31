@@ -51,6 +51,16 @@ class BLEManager(
 ) {
     companion object {
         private const val TAG = "BLEManager"
+        private const val RSSI_UNAVAILABLE = Int.MIN_VALUE
+        private val caseAdvListeners = java.util.concurrent.CopyOnWriteArraySet<CaseAdvListener>()
+
+        fun addCaseAdvListener(listener: CaseAdvListener) {
+            caseAdvListeners.add(listener)
+        }
+
+        fun removeCaseAdvListener(listener: CaseAdvListener) {
+            caseAdvListeners.remove(listener)
+        }
     }
 
     private val bluetoothAdapter: BluetoothAdapter? by lazy {
@@ -65,6 +75,10 @@ class BLEManager(
 
     private val lastSeenMap = mutableMapOf<MacAddress, Long>()
     private var connectionTimeoutJob: Job? = null
+
+    fun interface CaseAdvListener {
+        fun onCaseAdv(macUpper: String, rssi: Int, plaintext: ByteArray)
+    }
 
     init {
         startTimeoutChecker()
@@ -207,7 +221,7 @@ class BLEManager(
         val manufacturerData = result.scanRecord?.getManufacturerSpecificData(0x004C)?: return
 
 
-        if (handleAppleCaseAdvertisement(macAddress, manufacturerData)) {
+        if (handleAppleCaseAdvertisement(macAddress, manufacturerData, result.rssi)) {
             return
         }
 
@@ -411,7 +425,11 @@ class BLEManager(
         }
     }
 
-    private fun handleAppleCaseAdvertisement(caseMac: MacAddress, data: ByteArray): Boolean {
+    private fun handleAppleCaseAdvertisement(
+        caseMac: MacAddress,
+        data: ByteArray,
+        rssi: Int = RSSI_UNAVAILABLE
+    ): Boolean {
         var offset = 0
         while (offset + 2 <= data.size) {
             val kind = data[offset].toInt() and 0xFF
@@ -436,6 +454,13 @@ class BLEManager(
                     }
 
                     if (!isValidCasePlaintext(plaintext)) continue
+
+                    if (rssi != RSSI_UNAVAILABLE && caseAdvListeners.isNotEmpty()) {
+                        val macUpper = caseMac.value.uppercase(java.util.Locale.US)
+                        caseAdvListeners.forEach { listener ->
+                            runCatching { listener.onCaseAdv(macUpper, rssi, plaintext) }
+                        }
+                    }
 
                     val oldCaseMac = caseAddressByPublicMac[publicMac]?.firstOrNull()
                     if (oldCaseMac != caseMac) {

@@ -41,12 +41,14 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +79,9 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledListIte
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import me.kavishdevar.librepods.presentation.components.apple.FindMyGateway
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
 import me.kavishdevar.librepods.utils.XposedState
@@ -104,6 +109,7 @@ fun AppSettingsScreen(
     val backdrop = rememberLayerBackdrop()
 
     val contactBottomSheet = remember { mutableStateOf(false) }
+    var showFindMy by remember { mutableStateOf(false) }
     val subjectState = remember { TextFieldState() }
     val descriptionState = remember { TextFieldState() }
     val subjectFocusRequester = remember { FocusRequester() }
@@ -113,6 +119,23 @@ fun AppSettingsScreen(
         title = stringResource(R.string.settings),
         navigateBack = navigateBack
     ) { topPadding, bottomPadding ->
+        if (showFindMy) {
+            Dialog(
+                onDismissRequest = { showFindMy = false },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    FindMyGateway(onClose = { showFindMy = false })
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -171,6 +194,13 @@ fun AppSettingsScreen(
                 }
             }
 
+            StyledListItem(
+                contentText = "Find My",
+                onClick = { showFindMy = true }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             if (state.state.hasConnectedToAACP) {
                 StyledListItem(
                     contentText = stringResource(R.string.appearance),
@@ -208,6 +238,13 @@ fun AppSettingsScreen(
                 contentText = stringResource(R.string.accessibility),
                 onClick = navigateToAppAccessibilityScreen
             )
+
+            StyledListItem(
+                contentText = "Find My",
+                onClick = { showFindMy = true }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             if (state.state.hasConnectedToAACP) {
                 Spacer(modifier = Modifier.height(16.dp))

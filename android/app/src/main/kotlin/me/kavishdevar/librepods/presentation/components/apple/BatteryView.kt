@@ -34,17 +34,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
@@ -52,6 +58,7 @@ import me.kavishdevar.librepods.core.devices.BatterySource
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.data.app.Design
 import me.kavishdevar.librepods.data.app.DesignSystem
+import me.kavishdevar.librepods.findmy.CaseBatterySource
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.utils.LocalDebugMode
 import kotlin.math.absoluteValue
@@ -184,12 +191,107 @@ fun BatteryView(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                if (case != null) {
-                    BatteryIndicator(
-                        battery = case,
-                        surfaceColor = surfaceColor,
-                        showIcon = !singleDisplayed.value
-                    )
+                val context = LocalContext.current
+                val debugMode = LocalDebugMode.current
+                val keepAliveManager = remember(context) {
+                    (context.applicationContext as? LibrePodsApplication)?.ownerKeepAliveManager
+                }
+                val keepAliveState = keepAliveManager?.state?.collectAsState()?.value
+                val liveCaseValid = case != null &&
+                    case.level in 1..100 &&
+                    case.status != BatteryStatus.DISCONNECTED
+                val bestExact = keepAliveState?.let { keepAliveManager.bestExactCaseBattery() }
+                val coarseFallback = keepAliveState?.beaconCoarseBattery?.takeIf { it.coarseLevel != null }
+
+                when {
+                    liveCaseValid && (bestExact == null || (case!!.timestamp >= bestExact.timestampMs && case.source == BatterySource.AACP && keepAliveState?.isUsingBleFallback != true)) -> {
+                        BatteryIndicator(
+                            battery = case!!,
+                            surfaceColor = surfaceColor,
+                            showIcon = !singleDisplayed.value
+                        )
+                        if (debugMode) {
+                            val badge = if (case.source == BatterySource.CASE_ADVERT) "BLE" else "AAP"
+                            Text(
+                                text = "$badge · ${formatRelativeAge(case.timestamp)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    bestExact != null && bestExact.isExact -> {
+                        val safeStatus = if (bestExact.chargingStatus == BatteryStatus.DISCONNECTED) {
+                            BatteryStatus.NOT_CHARGING
+                        } else {
+                            bestExact.chargingStatus
+                        }
+                        val synthetic = Battery(
+                            component = BatteryComponent.CASE,
+                            level = bestExact.percent!!,
+                            status = safeStatus,
+                            source = if (bestExact.source == CaseBatterySource.AAP) {
+                                BatterySource.AACP
+                            } else {
+                                BatterySource.CASE_ADVERT
+                            },
+                            timestamp = bestExact.timestampMs
+                        )
+                        BatteryIndicator(
+                            battery = synthetic,
+                            surfaceColor = surfaceColor,
+                            showIcon = !singleDisplayed.value
+                        )
+                        if (debugMode) {
+                            Text(
+                                text = "${bestExact.source.shortBadge} · ${formatRelativeAge(bestExact.timestampMs)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    case != null && case.level in 1..100 -> {
+                        val activeCase = if (case.status == BatteryStatus.DISCONNECTED) {
+                            case.copy(status = BatteryStatus.NOT_CHARGING)
+                        } else {
+                            case
+                        }
+                        BatteryIndicator(
+                            battery = activeCase,
+                            surfaceColor = surfaceColor,
+                            showIcon = !singleDisplayed.value
+                        )
+                        if (debugMode) {
+                            val badge = if (case.source == BatterySource.CASE_ADVERT) "BLE" else "AAP"
+                            Text(
+                                text = "$badge · ${formatRelativeAge(case.timestamp)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    coarseFallback != null && coarseFallback.coarseLevel != null -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "~${coarseFallback.coarseLevel.label}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (debugMode) {
+                                Text(
+                                    text = "Beacon 0x12 · ${formatRelativeAge(coarseFallback.timestampMs)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    case != null -> {
+                        BatteryIndicator(
+                            battery = case,
+                            surfaceColor = surfaceColor,
+                            showIcon = !singleDisplayed.value
+                        )
+                    }
                 }
             }
         }
