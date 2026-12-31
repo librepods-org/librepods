@@ -55,7 +55,9 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.SensorDataWxBuddyPaylo
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
+import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.devices.BatterySource
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.DeviceComponent
@@ -313,7 +315,14 @@ class AACPManager(private val device: AppleDevice) {
             }
 
             MessageOpcode.EAR_DETECTION -> {
-                val earDetectionResponsePacket = EarDetectionResponsePacket.parse(packet, device.state.value.primaryComponent == DeviceComponent.LEFT)
+                val isOverEar = AirPodsSpecs.getSpec(device.metadata.value.model).isOverEar ||
+                    device.state.value.primaryComponent == DeviceComponent.HEADSET ||
+                    device.state.value.battery.any { it.component == BatteryComponent.HEADSET }
+                val earDetectionResponsePacket = EarDetectionResponsePacket.parse(
+                    packet = packet,
+                    isLeftPrimary = device.state.value.primaryComponent == DeviceComponent.LEFT,
+                    isOverEar = isOverEar
+                )
 
                 device.updateState {
                     it.copy(
