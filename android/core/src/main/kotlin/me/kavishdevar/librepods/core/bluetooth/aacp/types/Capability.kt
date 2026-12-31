@@ -54,6 +54,8 @@ enum class Capability(
     UNKNOWN_SPATIAL_AUDIO_SUPPORT(0x40),
     UNKNOWN_CALL_MANAGEMENT(0x50),
     UNKNOWN_60(0x60),
+    UNKNOWN_70(0x70),
+    UNKNOWN_80(0x80.toByte()),
     UNKNOWN_ADAPTIVE_VOLUME(0x90.toByte()),
     UNKNOWN_A0(0xA0.toByte()),
     UNKNOWN_AUTO_ANC_2(0xB0.toByte()),

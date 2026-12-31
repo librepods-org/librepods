@@ -53,13 +53,21 @@ enum class AirPodsModel {
                 spec.modelNumbers.contains(modelNumber)
             }?.key ?: UNKNOWN
         }
+
+        fun fromBleModelId(modelId: Int): AirPodsModel {
+            return AirPodsSpecs.specs.entries.firstOrNull { (_, spec) ->
+                spec.bleModelIds.contains(modelId)
+            }?.key ?: UNKNOWN
+        }
     }
 }
 
 data class AirPodsSpec(
     val modelNumbers: Set<String>,
+    val bleModelIds: Set<Int> = emptySet(),
     val name: String,
     val displayName: String,
+    val isOverEar: Boolean = false,
     val components: Set<ComponentSpec> = emptySet(),
     val genericIconName: String = "AirPodsPro3",
     @DrawableRes val primaryImageRes: Int = R.drawable.img_airpods_pro_2_buds,
@@ -426,8 +434,10 @@ object AirPodsSpecs {
         ),
         AirPodsModel.AIRPODS_MAX_LIGHTNING to AirPodsSpec(
             modelNumbers = setOf("A2096"),
+            bleModelIds = setOf(0x0A20),
             name = "AirPods Max (Lightning)",
             displayName = "AirPods Max",
+            isOverEar = true,
             components = setOf(
                 ComponentSpec(
                     type = DeviceComponent.HEADSET,
@@ -437,31 +447,17 @@ object AirPodsSpecs {
             ),
             genericIconName = "AirPodsMax",
             primaryImageRes = R.drawable.img_airpods_max_1_dark_grey, // TODO: handle color
+            caseImageRes = null,
             baseCapabilities = setOf(
                 BaseCapability.LISTENING_MODE,
             )
         ),
         AirPodsModel.AIRPODS_MAX_USBC to AirPodsSpec(
             modelNumbers = setOf("A3184"),
+            bleModelIds = setOf(0x1F20),
             name = "AirPods Max (USB-C)",
             displayName = "AirPods Max",
-            components = setOf(
-                ComponentSpec(
-                    type = DeviceComponent.HEADSET,
-                    iconName = "AirPodsMax",
-                    label = "Headset"
-                ),
-            ),
-            genericIconName = "AirPodsMax",
-            primaryImageRes = R.drawable.img_airpods_max_1_dark_grey,
-            baseCapabilities = setOf(
-                BaseCapability.LISTENING_MODE,
-            )
-        ),
-        AirPodsModel.AIRPODS_MAX_2 to AirPodsSpec(
-            modelNumbers = setOf("A3454"),
-            name = "AirPods Max 2",
-            displayName = "AirPods Max 2",
+            isOverEar = true,
             components = setOf(
                 ComponentSpec(
                     type = DeviceComponent.HEADSET,
@@ -471,10 +467,33 @@ object AirPodsSpecs {
             ),
             genericIconName = "AirPodsMax",
             primaryImageRes = R.drawable.img_airpods_max_2_black,
+            caseImageRes = null,
+            baseCapabilities = setOf(
+                BaseCapability.LISTENING_MODE,
+            )
+        ),
+        AirPodsModel.AIRPODS_MAX_2 to AirPodsSpec(
+            modelNumbers = setOf("A3454"),
+            bleModelIds = setOf(0x2D20),
+            name = "AirPods Max 2",
+            displayName = "AirPods Max 2",
+            isOverEar = true,
+            components = setOf(
+                ComponentSpec(
+                    type = DeviceComponent.HEADSET,
+                    iconName = "AirPodsMax",
+                    label = "Headset"
+                ),
+            ),
+            genericIconName = "AirPodsMax",
+            primaryImageRes = R.drawable.img_airpods_max_2_black,
+            caseImageRes = null,
             baseCapabilities = setOf(
                 BaseCapability.LISTENING_MODE,
                 BaseCapability.CONVERSATION_AWARENESS,
+                BaseCapability.HEAD_GESTURES,
                 BaseCapability.LOUD_SOUND_REDUCTION,
+                BaseCapability.SLEEP_DETECTION,
                 BaseCapability.ADAPTIVE_AUDIO,
                 BaseCapability.ADAPTIVE_VOLUME,
             )

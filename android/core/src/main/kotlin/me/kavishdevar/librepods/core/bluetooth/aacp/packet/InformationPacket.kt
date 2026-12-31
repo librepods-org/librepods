@@ -43,20 +43,24 @@ data class InformationPacket(
 
             Log.i(TAG, "parse: strings: $strings")
 
-            strings.removeAt(0)
+            if (strings.isNotEmpty()) {
+                strings.removeAt(0)
+            }
 
-            val model = AirPodsModel.fromModelNumber(strings.getOrNull(1)?: "A3063")
+            val modelNumber = strings.getOrNull(1) ?: ""
+            val model = AirPodsModel.fromModelNumber(modelNumber)
+            val isOverEar = AirPodsSpecs.getSpec(model).isOverEar
 
             return InformationPacket(
                 metadata = AppleMetadata(
                     name = strings.getOrNull(0) ?: "",
                     model = model,
                     modelName = AirPodsSpecs.getSpec(model).displayName,
-                    modelNumber = strings.getOrNull(1) ?: "",
+                    modelNumber = modelNumber,
                     manufacturer = strings.getOrNull(2) ?: "",
                     serialNumber = strings.getOrNull(3) ?: "",
-                    leftSerialNumber = strings.getOrNull(8) ?: "",
-                    rightSerialNumber = strings.getOrNull(9) ?: "",
+                    leftSerialNumber = if (isOverEar) "" else (strings.getOrNull(8) ?: ""),
+                    rightSerialNumber = if (isOverEar) "" else (strings.getOrNull(9) ?: ""),
                     version1 = strings.getOrNull(4) ?: "",
                     version2 = strings.getOrNull(5) ?: "",
                     version3 = strings.getOrNull(10) ?: "",

@@ -19,6 +19,8 @@ import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.verifyRPA
 import me.kavishdevar.librepods.core.data.apple.AccessoryState
 import me.kavishdevar.librepods.core.data.apple.DeviceColor
+import me.kavishdevar.librepods.core.devices.AirPodsModel
+import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
@@ -271,10 +273,11 @@ class BLEManager(
 
         val paired = data[2].toInt() == 1
         val modelId = ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
+        val bleModel = AirPodsModel.fromBleModelId(modelId)
 
         val status = data[5].toInt() and 0xFF
         val lid = data[8].toInt() and 0xFF
-        val color = DeviceColor.fromProximity(data[9])
+        val color = DeviceColor.fromProximity(data[9], modelId)
         val state = AccessoryState.fromProximity(data[10])
 
         val primaryLeft = ((status shr 5) and 0x01) == 1
@@ -366,7 +369,17 @@ class BLEManager(
                 Log.d(TAG, "case lid open changed for ${device.macAddress.toRedactedString()}: $lidOpen")
             }
 
-            if (device.metadata.value.color != color) {
+            if (device.metadata.value.model == AirPodsModel.UNKNOWN && bleModel != AirPodsModel.UNKNOWN) {
+                val spec = AirPodsSpecs.getSpec(bleModel)
+                device.updateMetadata {
+                    it.copy(
+                        model = bleModel,
+                        modelName = it.modelName.ifBlank { spec.displayName }
+                    )
+                }
+            }
+
+            if (color != DeviceColor.Unknown && device.metadata.value.color != color) {
                 device.updateMetadata {
                     it.copy(
                         color = color
