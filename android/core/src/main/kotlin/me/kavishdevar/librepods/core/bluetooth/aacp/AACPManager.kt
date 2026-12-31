@@ -247,6 +247,7 @@ class AACPManager(private val device: AppleDevice) {
 
             MessageOpcode.BATTERY_INFO -> {
                 val batteryPacket = BatteryInfoPacket.parse(packet)
+                Log.i(TAG, "parsed Battery Info: ${batteryPacket.batteries}")
                 val cacheDisconnectedComponentBattery =
                     device.settings.value.cacheDisconnectedComponentBattery
 
