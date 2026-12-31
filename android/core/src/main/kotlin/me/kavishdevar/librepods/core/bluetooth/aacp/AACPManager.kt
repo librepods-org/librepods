@@ -60,8 +60,14 @@ import me.kavishdevar.librepods.core.devices.BatterySource
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.core.utils.HeadTracking
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.SecureRandom
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -74,6 +80,19 @@ class AACPManager(private val device: AppleDevice) {
     private var socket: BluetoothSocket? = null
 
     private val rtBuddyManager = RTBuddyManager(::sendPacket)
+
+    private val certificateFragments = mutableMapOf<String, ByteArrayOutputStream>()
+
+    @Volatile
+    private var gapaNonce: ByteArray? = null
+
+    @Volatile
+    var gapaVerification: String? = null
+        private set
+
+    @Volatile
+    var gapaCertificates: Map<String, ByteArray> = emptyMap()
+        private set
 
     private suspend fun sendDelayedInitPackets() {
         socket?.let {
@@ -586,6 +605,14 @@ class AACPManager(private val device: AppleDevice) {
                 }
             }
 
+            MessageOpcode.CERTIFICATES -> {
+                handleCertificatesFragment(packet.copyOfRange(6, packet.size))
+            }
+
+            MessageOpcode.GAPA_CHALLENGE -> {
+                handleGapaResponse(packet.copyOfRange(6, packet.size))
+            }
+
             else -> {
                 val packet = AACPPacket.createUnknownPacket(
                     opcode = MessageOpcode.fromByte(opcode),
@@ -632,6 +659,147 @@ class AACPManager(private val device: AppleDevice) {
         )
 
         return sendPacket(packet)
+    }
+
+    fun sendConnectPriorityList(macAddresses: List<String>): Boolean {
+        val macRegex = Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
+        val valid = macAddresses.filter { macRegex.matches(it) }.distinct()
+        if (valid.isEmpty()) {
+            Log.w(TAG, "CONNECT_PRIORITY_LIST skipped: no valid address")
+            return false
+        }
+
+        val buffer = ByteBuffer.allocate(1 + valid.size * 6)
+        buffer.put(valid.size.toByte())
+        valid.forEach { mac ->
+            buffer.put(mac.split(":").map { it.toInt(16).toByte() }.toByteArray().reversedArray())
+        }
+
+        val packet = AACPPacket.createUnknownPacket(
+            opcode = MessageOpcode.CONNECT_PRIORITY_LIST,
+            payload = buffer.array()
+        )
+        return sendPacket(packet)
+    }
+
+    fun sendCertificatesRequest(): Boolean {
+        certificateFragments.clear()
+        val packet = AACPPacket.createUnknownPacket(
+            opcode = MessageOpcode.CERTIFICATES_REQUEST,
+            payload = byteArrayOf()
+        )
+        return sendPacket(packet)
+    }
+
+    fun sendGapaChallenge(nonce: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }): Boolean {
+        if (nonce.size != 32) return false
+        gapaNonce = nonce.copyOf()
+        gapaVerification = null
+
+        val buffer = ByteBuffer.allocate(4 + nonce.size).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.put(byteArrayOf(0x01, 0x01))
+        buffer.putShort(nonce.size.toShort())
+        buffer.put(nonce)
+
+        val packet = AACPPacket.createUnknownPacket(
+            opcode = MessageOpcode.GAPA_CHALLENGE,
+            payload = buffer.array()
+        )
+        return sendPacket(packet)
+    }
+
+    private fun handleCertificatesFragment(payload: ByteArray) {
+        if (payload.size < 6) return
+        val isLast = payload[0] != 0.toByte()
+        val nameLen = payload[3].toInt() and 0xFF
+        if (4 + nameLen + 2 > payload.size) return
+        val name = String(payload, 4, nameLen, Charsets.US_ASCII)
+        val dataLen = (payload[4 + nameLen].toInt() and 0xFF) or
+            ((payload[5 + nameLen].toInt() and 0xFF) shl 8)
+        val dataStart = 6 + nameLen
+        val dataEnd = minOf(payload.size, dataStart + dataLen)
+        val data = payload.copyOfRange(dataStart, dataEnd)
+
+        val acc = certificateFragments.getOrPut(name) { ByteArrayOutputStream() }
+        acc.write(data)
+        if (isLast) {
+            val der = acc.toByteArray()
+            gapaCertificates = gapaCertificates + (name to der)
+        }
+    }
+
+    private fun handleGapaResponse(payload: ByteArray) {
+        if (payload.size < 5) return
+        val declaredLen = (payload[2].toInt() and 0xFF) or ((payload[3].toInt() and 0xFF) shl 8)
+        val signature = extractDerSignature(payload, offset = 4)
+            ?: payload.copyOfRange(4, minOf(payload.size, 4 + declaredLen))
+        val nonce = gapaNonce ?: run {
+            gapaVerification = "no nonce stored"
+            return
+        }
+        val results = mutableListOf<String>()
+        for ((name, der) in gapaCertificates) {
+            val cert = try {
+                CertificateFactory.getInstance("X.509")
+                    .generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+            } catch (e: Exception) {
+                results += "$name unreadable (${e.message})"
+                continue
+            }
+            results += verifyAgainstCandidates(name, cert, nonce, signature)
+        }
+        gapaVerification = if (results.isEmpty()) "no certificate" else results.joinToString(" | ")
+    }
+
+    private fun extractDerSignature(buffer: ByteArray, offset: Int): ByteArray? {
+        if (offset + 2 > buffer.size || buffer[offset] != 0x30.toByte()) return null
+        var index = offset + 1
+        val first = buffer[index].toInt() and 0xFF
+        val contentLen: Int
+        if (first and 0x80 == 0) {
+            contentLen = first
+            index += 1
+        } else {
+            val lengthBytes = first and 0x7F
+            if (lengthBytes == 0 || index + lengthBytes >= buffer.size) return null
+            var length = 0
+            for (i in 1..lengthBytes) {
+                length = (length shl 8) or (buffer[index + i].toInt() and 0xFF)
+            }
+            index += 1 + lengthBytes
+            contentLen = length
+        }
+        val total = (index - offset) + contentLen
+        if (offset + total > buffer.size) return null
+        return buffer.copyOfRange(offset, offset + total)
+    }
+
+    private fun verifyAgainstCandidates(
+        name: String,
+        cert: X509Certificate,
+        nonce: ByteArray,
+        signature: ByteArray
+    ): String {
+        val header = byteArrayOf(0x01, 0x01, 0x20, 0x00)
+        val candidates: List<Pair<String, ByteArray>> = listOf(
+            "nonce" to nonce,
+            "header+nonce" to (header + nonce),
+            "nonce+header" to (nonce + header),
+            "nonce reversed" to nonce.reversedArray(),
+            "full request" to (byteArrayOf(0x2c, 0x00) + header + nonce)
+        )
+        for ((label, data) in candidates) {
+            try {
+                val verifier = Signature.getInstance("SHA256withECDSA")
+                verifier.initVerify(cert.publicKey)
+                verifier.update(data)
+                if (verifier.verify(signature)) {
+                    return "SHA256withECDSA OK ($label, $name)"
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return "unverified ($name)"
     }
 
     fun sendNotificationRequest(): Boolean {

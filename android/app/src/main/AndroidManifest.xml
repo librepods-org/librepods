@@ -42,11 +42,14 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-<!--    <uses-permission android:name="android.permission.INTERNET" />-->
-<!--    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"-->
-<!--        android:maxSdkVersion="30" />-->
-<!--    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"-->
-<!--        android:maxSdkVersion="30" />-->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="com.android.vending.BILLING" />
 
     <uses-permission android:name="android.permission.health.WRITE_HEART_RATE"/>
@@ -157,6 +160,22 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".findmy.LeftBehindActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="me.kavishdevar.librepods.action.LEFT_BEHIND_IGNORE_LOCATION" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".findmy.OwnerKeepAliveAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="me.kavishdevar.librepods.action.OWNER_KEEP_ALIVE_PING" />
             </intent-filter>
         </receiver>
 

@@ -72,10 +72,13 @@ import me.kavishdevar.librepods.presentation.components.apple.AboutCard
 import me.kavishdevar.librepods.presentation.components.apple.AudioSettings
 import me.kavishdevar.librepods.presentation.components.apple.BatteryView
 import me.kavishdevar.librepods.presentation.components.apple.CallControlSettings
+import me.kavishdevar.librepods.presentation.components.apple.CaseChargingSoundsSection
 import me.kavishdevar.librepods.presentation.components.apple.ConnectionSettings
 import me.kavishdevar.librepods.presentation.components.apple.HearingHealthSettings
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
+import me.kavishdevar.librepods.presentation.components.apple.OwnerKeepAliveSection
 import me.kavishdevar.librepods.presentation.components.apple.PressAndHoldSettings
+import me.kavishdevar.librepods.utils.XposedState
 import me.kavishdevar.librepods.presentation.components.primitives.StyledButton
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
@@ -553,6 +556,19 @@ fun AppleSettingsScreen(
                     checked = state.controlStates[ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE]?.getOrNull(0) == 0x01.toByte(),
                     onCheckedChange = { setControlCommandBoolean(ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE, it) }
                 )
+            }
+
+            if (spec.caseImageRes != null && XposedState.isVendorIdHookEnabled) {
+                item(key = "spacer_case_charging_sounds") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "case_charging_sounds") {
+                    CaseChargingSoundsSection()
+                }
+                if (debugMode) {
+                    item(key = "spacer_owner_keep_alive") { Spacer(modifier = Modifier.height(16.dp)) }
+                    item(key = "owner_keep_alive") {
+                        OwnerKeepAliveSection()
+                    }
+                }
             }
 
             item(key = "spacer_accessibility") { Spacer(modifier = Modifier.height(16.dp)) }

@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dbus-fast"
+version = "1.83.0"
+description = "Stub fuer Android: bleak nutzt dort nicht den BlueZ-/dbus-Backend-Pfad."
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["dbus_fast"]

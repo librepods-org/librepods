@@ -18,6 +18,9 @@ import me.kavishdevar.librepods.billing.BillingManager
 import me.kavishdevar.librepods.billing.BillingProviderFactory
 import me.kavishdevar.librepods.core.utils.GestureFeedback
 import me.kavishdevar.librepods.database.LibrePodsDatabase
+import me.kavishdevar.librepods.findmy.LeftBehindMonitor
+import me.kavishdevar.librepods.findmy.OwnerKeepAliveManager
+import me.kavishdevar.librepods.findmy.macadi.MacAdiService
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.ProximityCardWindow
 import me.kavishdevar.librepods.repository.AppDataRepository
@@ -40,6 +43,9 @@ class LibrePodsApplication: Application(), XposedServiceHelper.OnServiceListener
     val recordingRepository by lazy { RecordingRepository(applicationContext) }
     val heartRateRepository by lazy { HeartRateRepository(database.heartRateDao()) }
 
+    val leftBehindMonitor by lazy { LeftBehindMonitor(applicationContext) }
+    val ownerKeepAliveManager by lazy { OwnerKeepAliveManager(applicationContext) }
+
     val healthConnectClient: HealthConnectClient? by lazy {
         val status = HealthConnectClient.getSdkStatus(this)
         if (status == HealthConnectClient.SDK_AVAILABLE) {
@@ -58,6 +64,13 @@ class LibrePodsApplication: Application(), XposedServiceHelper.OnServiceListener
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
+        if (isMacAdiProcess()) {
+            super<Application>.onCreate()
+            return
+        }
+
+        instance = this
+        XposedState.refreshRemotePrefs()
         System.loadLibrary("hiddenapi")
 
         database = Room.databaseBuilder(
@@ -99,20 +112,31 @@ class LibrePodsApplication: Application(), XposedServiceHelper.OnServiceListener
 
     }
 
+    private fun isMacAdiProcess(): Boolean =
+        Application.getProcessName()?.endsWith(MacAdiService.PROCESS_SUFFIX) == true
+
     override fun onResume(owner: LifecycleOwner) {
         BillingManager.provider.queryPurchases()
         XposedState.isAvailable = XposedServiceHolder.service != null
         XposedState.bluetoothScopeEnabled = XposedServiceHolder.service?.scope?.contains("com.google.android.bluetooth") == true || XposedServiceHolder.service?.scope?.contains("com.android.bluetooth") == true
+        XposedState.refreshRemotePrefs()
     }
 
     override fun onServiceBind(service: XposedService) {
         XposedServiceHolder.service = service
         XposedState.isAvailable = true
         XposedState.bluetoothScopeEnabled = XposedServiceHolder.service?.scope?.contains("com.google.android.bluetooth") == true || XposedServiceHolder.service?.scope?.contains("com.android.bluetooth") == true
+        XposedState.refreshRemotePrefs()
     }
 
     override fun onServiceDied(p0: XposedService) {
         XposedServiceHolder.service = null
         XposedState.isAvailable = false
+    }
+
+    companion object {
+        @Volatile
+        var instance: LibrePodsApplication? = null
+            private set
     }
 }

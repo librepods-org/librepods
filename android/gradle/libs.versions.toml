@@ -2,12 +2,16 @@
 accompanistPermissions = "0.37.3"
 agp = "9.4.1"
 kotlin = "2.4.21"
+chaquopy = "17.2.0"
+junit = "4.13.2"
 coreKtx = "1.19.1"
 lifecycleRuntimeKtx = "2.11.0"
 activityCompose = "1.13.0"
 composeBom = "2026.09.00"
 annotations = "26.1.0"
 navigationCompose = "2.10.2"
+workManager = "2.10.1"
+osmdroid = "6.1.20"
 constraintlayout = "2.2.2"
 haze = "2.0.1"
 dynamicanimation = "1.1.0"
@@ -34,8 +38,11 @@ ktxSerialization = "1.11.0"
 materialKolor = "6.0.0"
 
 [libraries]
+junit = { group = "junit", name = "junit", version.ref = "junit" }
 accompanist-permissions = { module = "com.google.accompanist:accompanist-permissions", version.ref = "accompanistPermissions" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workManager" }
+osmdroid = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -89,4 +96,5 @@ ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 room3 = { id = "androidx.room3", version.ref = "room" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+chaquopy = { id = "com.chaquo.python", version.ref = "chaquopy" }
 protobuf = { id = "com.google.protobuf", version.ref = "protobufPlugin" }

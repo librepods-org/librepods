@@ -466,12 +466,61 @@ fun DeviceListScreen(
                                             ) {
                                                 val deviceState = deviceState as AppleState
                                                 val deviceMetadata = deviceMetadata as AppleMetadata
+                                                val localCtx = androidx.compose.ui.platform.LocalContext.current
+                                                val keepAliveManager = remember(localCtx) {
+                                                    (localCtx.applicationContext as? me.kavishdevar.librepods.LibrePodsApplication)
+                                                        ?.ownerKeepAliveManager
+                                                }
+                                                val keepAliveState = keepAliveManager?.state?.collectAsState()?.value
 
-                                                if (deviceState.battery.isNotEmpty()) {
+                                                val liveCase = deviceState.battery.firstOrNull {
+                                                    it.component == me.kavishdevar.librepods.core.devices.BatteryComponent.CASE
+                                                }
+                                                val liveCaseValid = liveCase != null &&
+                                                    liveCase.level in 1..100 &&
+                                                    liveCase.status != me.kavishdevar.librepods.core.devices.BatteryStatus.DISCONNECTED
+                                                val bestExact = keepAliveState?.let { keepAliveManager.bestExactCaseBattery() }
+
+                                                val effectiveBatteries = remember(deviceState.battery, bestExact) {
+                                                    val list = deviceState.battery.toMutableList()
+                                                    val shouldUseBestExact = bestExact != null && bestExact.isExact && (
+                                                        !liveCaseValid ||
+                                                            bestExact.timestampMs > (liveCase?.timestamp ?: 0L)
+                                                        )
+                                                    if (shouldUseBestExact && bestExact != null) {
+                                                        list.removeAll { it.component == me.kavishdevar.librepods.core.devices.BatteryComponent.CASE }
+                                                        val safeStatus = if (bestExact.chargingStatus == me.kavishdevar.librepods.core.devices.BatteryStatus.DISCONNECTED) {
+                                                            me.kavishdevar.librepods.core.devices.BatteryStatus.NOT_CHARGING
+                                                        } else {
+                                                            bestExact.chargingStatus
+                                                        }
+                                                        list.add(
+                                                            me.kavishdevar.librepods.core.devices.Battery(
+                                                                component = me.kavishdevar.librepods.core.devices.BatteryComponent.CASE,
+                                                                level = bestExact.percent!!,
+                                                                status = safeStatus,
+                                                                source = if (bestExact.source == me.kavishdevar.librepods.findmy.CaseBatterySource.AAP) {
+                                                                    me.kavishdevar.librepods.core.devices.BatterySource.AACP
+                                                                } else {
+                                                                    me.kavishdevar.librepods.core.devices.BatterySource.CASE_ADVERT
+                                                                },
+                                                                timestamp = bestExact.timestampMs
+                                                            )
+                                                        )
+                                                    } else if (liveCase != null && liveCase.level in 1..100 &&
+                                                        liveCase.status == me.kavishdevar.librepods.core.devices.BatteryStatus.DISCONNECTED
+                                                    ) {
+                                                        list.removeAll { it.component == me.kavishdevar.librepods.core.devices.BatteryComponent.CASE }
+                                                        list.add(liveCase.copy(status = me.kavishdevar.librepods.core.devices.BatteryStatus.NOT_CHARGING))
+                                                    }
+                                                    list.toSet()
+                                                }
+
+                                                if (effectiveBatteries.isNotEmpty()) {
 
                                                     val batteryRichText =
                                                         createAirPodsBatteryRichText(
-                                                            battery = deviceState.battery,
+                                                            battery = effectiveBatteries,
                                                             airPodsSpec = AirPodsSpecs.getSpec(
                                                                 deviceMetadata.model
                                                             )

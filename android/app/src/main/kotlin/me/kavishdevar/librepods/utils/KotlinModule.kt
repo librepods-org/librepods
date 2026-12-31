@@ -1,6 +1,7 @@
 package me.kavishdevar.librepods.utils
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +13,9 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 
 private const val TAG = "LibrePodsHook"
+
+/** `BluetoothGatt.AUTHENTICATION_NO_MITM` – der Stack setzt bei Writes standardmäßig 0. */
+private const val AUTHENTICATION_NO_MITM = 1
 
 @SuppressLint("DiscouragedApi", "PrivateApi")
 class KotlinModule: XposedModule() {
@@ -66,6 +70,8 @@ class KotlinModule: XposedModule() {
             } catch (e: Exception) {
                 log(Log.ERROR, TAG, "Failed to load native library: ${e.message}")
             }
+
+            installFindMyCaseGattAuthHook(param)
         }
 
         if (param.packageName == "com.google.android.settings") {
@@ -147,9 +153,78 @@ class KotlinModule: XposedModule() {
             log(Log.ERROR, TAG, "Failed to hook Bluetooth icon handler: ${e.message}")
         }
     }
+
+    private fun installFindMyCaseGattAuthHook(param: PackageLoadedParam) {
+        try {
+            val gattServiceClass = Class.forName(
+                "com.android.bluetooth.gatt.GattService",
+                false,
+                param.defaultClassLoader
+            )
+
+            var hooked = 0
+            val mainPrefs = getRemotePreferences("me.kavishdevar.librepods")
+            for (methodName in listOf("writeCharacteristic", "writeDescriptor")) {
+                for (method in gattServiceClass.declaredMethods.filter { it.name == methodName }) {
+                    hook(method).intercept { chain ->
+                        if (!runCatching { mainPrefs.getBoolean("vendor_id_hook", false) }.getOrDefault(false)) {
+                            return@intercept chain.proceed()
+                        }
+                        val args = chain.args
+                        val device = args.firstOrNull { it is BluetoothDevice } as? BluetoothDevice
+                        val address = device?.address ?: (args.firstOrNull { it is String } as? String)
+                        val valueIndex = args.indexOfFirst { it is ByteArray }
+
+                        val dump = args.mapIndexed { index, arg ->
+                            "$index:${arg?.javaClass?.simpleName ?: "null"}=$arg"
+                        }.joinToString(", ")
+                        hookLog("${method.name}(${args.size}) addr=$address -> $dump")
+
+                        val ownerAddress = address != null && isOwnerAddress(address)
+                        hookLog("owner slot match=$ownerAddress for ${method.name}")
+                        val authIndex = when {
+                            valueIndex > 0 && args[valueIndex - 1] is Int -> valueIndex - 1
+                            args.size > 3 && args[3] is Int -> 3
+                            else -> -1
+                        }
+                        val forwardedArgs: Array<Any?>? = if (ownerAddress && authIndex >= 0) {
+                            args.toTypedArray().also { it[authIndex] = AUTHENTICATION_NO_MITM }
+                        } else {
+                            null
+                        }
+                        if (forwardedArgs != null) {
+                            hookLog("forced AUTHENTICATION_NO_MITM for $address (${method.name}) index=$authIndex")
+                        }
+
+                        if (forwardedArgs != null) chain.proceed(forwardedArgs) else chain.proceed()
+                    }
+                    hooked++
+                }
+            }
+
+            hookLog("GATT auth hook installed on $hooked method(s) for configured owner slots")
+        } catch (t: Throwable) {
+            hookLog("failed to install GATT auth hook: ${t.message}")
+        }
+    }
+
+    private fun isOwnerAddress(address: String): Boolean {
+        val config = OwnerConfigStore.read() ?: return false
+        return config.publicMac.equals(address, ignoreCase = true) ||
+            config.randomMac.equals(address, ignoreCase = true)
+    }
 }
 
 
 object NativeBridge {
     external fun setSdpHook(enabled: Boolean)
+}
+
+internal fun hookLog(message: String) {
+    val line = "${java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} $message\n"
+    try {
+        java.io.File("/data/misc/bluetooth/librepods_hook.log").appendText(line)
+    } catch (_: Throwable) {
+    }
+    Log.i(TAG, message)
 }

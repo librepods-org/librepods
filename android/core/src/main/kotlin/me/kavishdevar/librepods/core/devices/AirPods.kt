@@ -53,6 +53,11 @@ enum class AirPodsModel {
                 spec.modelNumbers.contains(modelNumber)
             }?.key ?: UNKNOWN
         }
+
+        fun fromProximityModelId(modelId: Int): AirPodsModel = when (modelId) {
+            0x2720 -> AIRPODS_PRO_3
+            else -> UNKNOWN
+        }
     }
 }
 
