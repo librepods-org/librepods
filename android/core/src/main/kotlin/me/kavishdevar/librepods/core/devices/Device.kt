@@ -49,12 +49,12 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
         psm = psm
     )
 
-    fun disableAudio() {
-        disableA2dp()
-        disableHeadset()
+    fun disableAudio(allowed: () -> Boolean = { true }) {
+        disableA2dp(allowed)
+        disableHeadset(allowed)
     }
 
-    fun disableA2dp() {
+    fun disableA2dp(allowed: () -> Boolean = { true }) {
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         if (context.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") == PackageManager.PERMISSION_GRANTED) {
@@ -62,6 +62,7 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
                 override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                     if (profile == BluetoothProfile.A2DP) {
                         try {
+                            if (!allowed()) return
                             if (proxy.getConnectionState(bluetoothDevice) == BluetoothProfile.STATE_DISCONNECTED) {
                                 Log.d(TAG, "Already disconnected from A2DP")
                                 return
@@ -84,7 +85,7 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
         }
     }
 
-    fun disableHeadset() {
+    fun disableHeadset(allowed: () -> Boolean = { true }) {
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         if (context.checkSelfPermission("android.permission.MODIFY_PHONE_STATE") == PackageManager.PERMISSION_GRANTED) {
@@ -92,6 +93,7 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
                 override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                     if (profile == BluetoothProfile.HEADSET) {
                         try {
+                            if (!allowed()) return
                             val method = proxy.javaClass.getMethod("setConnectionPolicy", BluetoothDevice::class.java, Int::class.java)
                             Log.d(TAG, "calling HEADSET.setConnectionPolicy(0)")
                             method.invoke(proxy, bluetoothDevice, 0)
@@ -222,18 +224,19 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
         }, BluetoothProfile.HEADSET)
     }
 
-    fun disconnectAudio() {
-        disconnectA2dp()
-        disconnectHeadset()
+    fun disconnectAudio(allowed: () -> Boolean = { true }) {
+        disconnectA2dp(allowed)
+        disconnectHeadset(allowed)
     }
 
-    fun disconnectA2dp() {
+    fun disconnectA2dp(allowed: () -> Boolean = { true }) {
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 if (profile == BluetoothProfile.A2DP) {
                     try {
+                        if (!allowed()) return
                         val disconnectMethod = proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java)
                         disconnectMethod.invoke(proxy, bluetoothDevice)
                     } catch (e: Exception) {
@@ -248,13 +251,14 @@ sealed interface Device<S: DeviceState, T: DeviceSettings, M: DeviceMetadata> {
         }, BluetoothProfile.A2DP)
     }
 
-    fun disconnectHeadset() {
+    fun disconnectHeadset(allowed: () -> Boolean = { true }) {
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 if (profile == BluetoothProfile.HEADSET) {
                     try {
+                        if (!allowed()) return
                         val disconnectMethod = proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java)
                         disconnectMethod.invoke(proxy, bluetoothDevice)
                     } catch (e: Exception) {

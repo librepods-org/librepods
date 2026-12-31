@@ -10,6 +10,8 @@ interface ILibrePodsPrivilegedService {
     String audioStatus(String address) = 5;
     int getControls(String address) = 6;
     boolean setControls(String address, boolean enabled) = 7;
+    String recoverHeadset(String address, boolean directLoss) = 10;
+    void watchCall(boolean active) = 11;
     // Shizuku's UserService destroy transaction.
     void destroy() = 16777114;
 }

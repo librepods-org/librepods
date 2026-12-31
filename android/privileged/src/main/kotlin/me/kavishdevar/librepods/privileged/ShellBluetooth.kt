@@ -7,11 +7,13 @@ import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothCodecConfig
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothFrameworkInitializer
+import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.AttributionSource
 import android.content.Context
+import android.media.AudioManager
 import android.media.MediaFrameworkPlatformInitializer
 import android.media.MediaServiceManager
 import android.os.Binder
@@ -84,6 +86,64 @@ class ShellBluetooth {
         return read()
     }
 
+    // A profile broadcast alone cannot distinguish a lost link from Settings > Disconnect.
+    private data class Loss(val device: BluetoothDevice, val reason: Int, val time: Long)
+    @Volatile private var lastLoss: Loss? = null
+
+    private val callback by lazy {
+        object : BluetoothAdapter.BluetoothConnectionCallback() {
+            override fun onDeviceConnected(device: BluetoothDevice) {
+                if (lastLoss?.device == device) lastLoss = null
+            }
+
+            override fun onDeviceDisconnected(device: BluetoothDevice, reason: Int) {
+                lastLoss = Loss(device, reason, android.os.SystemClock.elapsedRealtime())
+            }
+        }
+    }
+
+    @Synchronized
+    fun watchCall(active: Boolean) {
+        lastLoss = null
+        try {
+            if (active) {
+                profiles // Prepare the headset proxy before a possible loss.
+                adapter.registerBluetoothConnectionCallback(context.mainExecutor, callback)
+            } else {
+                adapter.unregisterBluetoothConnectionCallback(callback)
+            }
+        } catch (_: LinkageError) {
+            android.util.Log.w("LabAudio", "Bluetooth disconnect reasons unavailable")
+        }
+    }
+
+    private fun inCall() = when (context.getSystemService(AudioManager::class.java)?.mode) {
+        AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_RINGTONE -> true
+        else -> false
+    }
+
+    fun recoverHeadset(address: String, directLoss: Boolean): String {
+        val device = adapter.getRemoteDevice(address)
+        if (!adapter.isEnabled || !inCall() || device.bondState != BluetoothDevice.BOND_BONDED) return "inactive"
+        val loss = lastLoss?.takeIf { it.device == device }
+        val reason = loss?.reason
+        val headset = profiles[BluetoothProfile.HEADSET] as? BluetoothHeadset ?: return "no proxy"
+        if (headset.getConnectionPolicy(device) != BluetoothProfile.CONNECTION_POLICY_ALLOWED ||
+            headset.getConnectionState(device) != BluetoothProfile.STATE_DISCONNECTED ||
+            headset.connectedDevices.isNotEmpty()) return "profile disabled or busy"
+        val recover = when (reason) {
+            null -> directLoss && isMediaActive(address)
+            BluetoothStatusCodes.ERROR_DISCONNECT_REASON_REMOTE_REQUEST,
+            BluetoothStatusCodes.ERROR_DISCONNECT_REASON_REMOTE,
+            BluetoothStatusCodes.ERROR_DISCONNECT_REASON_TIMEOUT,
+            BluetoothStatusCodes.ERROR_DISCONNECT_REASON_RESOURCE_LIMIT_REACHED ->
+                android.os.SystemClock.elapsedRealtime() - loss.time in 0L..3_000L
+            else -> false
+        }
+        if (!recover) return "skip reason=$reason"
+        return "reason=$reason requested=${headset.connect(device)}"
+    }
+
     fun requestConnection(address: String, connect: Boolean): Boolean {
         val device = adapter.getRemoteDevice(address)
         if (device.bondState != BluetoothDevice.BOND_BONDED) return false
@@ -94,7 +154,7 @@ class ShellBluetooth {
     fun isMediaActive(address: String): Boolean =
         adapter.getActiveDevices(BluetoothProfile.A2DP).filterNotNull().singleOrNull() == adapter.getRemoteDevice(address)
 
-    // Load these proxies only when diagnostics are requested.
+    // Share the proxies between audio diagnostics and call recovery.
     private val profiles by lazy {
         val connected = java.util.concurrent.ConcurrentHashMap<Int, BluetoothProfile>()
         val listener = object : BluetoothProfile.ServiceListener {

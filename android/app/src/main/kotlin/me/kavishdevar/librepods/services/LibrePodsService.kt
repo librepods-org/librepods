@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.R
@@ -199,8 +200,61 @@ class LibrePodsService: Service() {
 
     private var isCallRinging = false
 
+    private val audio by lazy { getSystemService(AudioManager::class.java)!! }
+    private val modeListener = AudioManager.OnModeChangedListener { updateCallState() }
+    @Volatile private var phoneBusy = false
+    @Volatile private var callGeneration = 0
+    private var callActive = false
+    private var recovery: Job? = null
+    private var callWatch: Job? = null
+
+    private fun inCall() = phoneBusy || audio.mode != AudioManager.MODE_NORMAL
+
+    private fun updateCallState() {
+        val active = inCall()
+        if (active == callActive) return
+        callActive = active
+        callGeneration++
+        if (active) {
+            callWatch = serviceCoroutineScope.launch(Dispatchers.Main) {
+                PrivilegedClient.service.collect { service ->
+                    if (service != null) PrivilegedClient.request { it.watchCall(true) }
+                }
+            }
+            pendingEarRelease.values.forEach { it.cancel() }
+            pendingEarRelease.clear()
+            Log.d(TAG, "call started, ear releases cancelled")
+        } else {
+            callWatch?.cancel()
+            PrivilegedClient.request { it.watchCall(false) }
+            recovery?.cancel()
+            recovery = null
+        }
+    }
+
+    // Give Android first refusal. Never force the call route or reconnect all profiles.
+    private fun recoverHeadset(device: AppleDevice, previous: Int) {
+        val mac = device.macAddress
+        if (!inCall() || recovery != null || mac in releasedForEarDetection || recentlyReleased(mac) ||
+            (previous != BluetoothProfile.STATE_CONNECTED && previous != BluetoothProfile.STATE_DISCONNECTING)) return
+        fun worn() = earPresenceOf(device.state.value.componentState) != EarPresence.NONE
+        if (!worn() || android.os.SystemClock.elapsedRealtime() - PrivilegedClient.manualAction < 3_000) return
+        updateCallState()
+        recovery = serviceCoroutineScope.launch(Dispatchers.Main) {
+            delay(1_250)
+            if (!inCall() || !worn() || devices.value[mac] !== device || recentlyReleased(mac) ||
+                android.os.SystemClock.elapsedRealtime() - PrivilegedClient.manualAction < 3_000) return@launch
+            val result = withContext(Dispatchers.IO) {
+                PrivilegedClient.request { it.recoverHeadset(mac.value, previous == BluetoothProfile.STATE_CONNECTED) }
+            }
+            Log.d(TAG, "call HFP loss: ${result ?: "no service"}")
+        }
+    }
+
     private val telephonyCallback = object: TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) {
+            phoneBusy = state != TelephonyManager.CALL_STATE_IDLE
+            updateCallState()
             if (state == TelephonyManager.CALL_STATE_RINGING) {
                 isCallRinging = true
                 attemptConnect("phone")
@@ -257,6 +311,7 @@ class LibrePodsService: Service() {
     }
 
     private fun attemptConnect(trigger: String) {
+        if (trigger == "media" && inCall()) return
         val candidates = bleManager.getCandidateDevicesForProxConnect()
         if (candidates.isEmpty()) {
             Log.d(TAG, "No valid BLE candidates found for $trigger takeover")
@@ -303,6 +358,8 @@ class LibrePodsService: Service() {
             NoiseControlWidget.observe(this@LibrePodsService, widgetConfigRepository.widgetConfigs)
         }
 
+        audio.addOnModeChangedListener(mainExecutor, modeListener)
+        updateCallState()
         registerBluetoothReceivers()
 
         loadDevices()
@@ -364,6 +421,8 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        audio.removeOnModeChangedListener(modeListener)
+        if (callActive) PrivilegedClient.request { it.watchCall(false) }
         unregisterBluetoothReceivers()
         bleManager.stop()
         PrivilegedClient.stop()
@@ -500,6 +559,9 @@ class LibrePodsService: Service() {
         val mac = MacAddress(peer.address)
         val device = devices.value[mac] as? AppleDevice ?: return
         val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+        if (intent.action == BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED && state == BluetoothProfile.STATE_DISCONNECTED) {
+            recoverHeadset(device, intent.getIntExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, -1))
+        }
         if (state == BluetoothProfile.STATE_CONNECTED) {
             if (intent.action == BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED) pendingResume[mac]?.complete(Unit)
             releasedForEarDetection.remove(mac)
@@ -522,6 +584,7 @@ class LibrePodsService: Service() {
             releaseJobs.remove(mac)
             if (!disconnected || mac in releasedForEarDetection || devices.value[mac] !== device ||
                 device.connectionState.value != ConnectionState.CONNECTED) return@launch
+            Log.d(TAG, "both profiles lost, closing control channel only")
             audioReleases.edit().putLong(mac.value, System.currentTimeMillis()).apply()
             onDeviceDisconnected(mac)
         }
@@ -1416,7 +1479,15 @@ class LibrePodsService: Service() {
             new == EarPresence.NONE -> {
                 pendingResume.remove(mac)?.cancel()
                 MediaController.sendPause(force = true, source = session)
-                if (disconnectWhenNotWearing && device is AppleDevice && PrivilegedClient.service.value != null) {
+                if (!disconnectWhenNotWearing) return
+                if (inCall()) {
+                    Log.d(TAG, "Skipping automatic audio disconnect during a call")
+                    return
+                }
+                val generation = callGeneration
+                fun allowed() = generation == callGeneration && !inCall() &&
+                    device.connectionState.value == ConnectionState.CONNECTED && session.second == device.connectionNumber.value
+                if (device is AppleDevice && PrivilegedClient.service.value != null) {
                     pendingEarRelease[mac] = serviceCoroutineScope.launch {
                         // Let the player pause before changing the output to the phone.
                         delay(750)
@@ -1424,16 +1495,13 @@ class LibrePodsService: Service() {
                             recentlyReleased(mac) || session.second != device.connectionNumber.value ||
                             !device.settings.value.disconnectWhenNotWearing ||
                             earPresenceOf(device.state.value.componentState) != EarPresence.NONE) return@launch
-                        mediaRoute.release(device)
+                        if (allowed()) mediaRoute.release(device)
                     }
-                } else if (disconnectWhenNotWearing) {
-                    Log.d(
-                        TAG,
-                        "Disconnecting audio for device ${device.macAddress.toRedactedString()} because user took out all components and disconnectWhenNotWearing is true"
-                    )
+                } else if (allowed()) {
+                    Log.d(TAG, "Disconnecting audio after ear removal without media routing")
                     releasedForEarDetection.add(device.macAddress)
-                    device.disableAudio()
-                    device.disconnectAudio()
+                    device.disableAudio(::allowed)
+                    device.disconnectAudio(::allowed)
                 }
             }
         }

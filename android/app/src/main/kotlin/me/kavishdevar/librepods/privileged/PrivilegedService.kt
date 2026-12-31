@@ -64,6 +64,16 @@ class PrivilegedService private constructor(
         return bluetooth.requestConnection(address, connect)
     }
 
+    override fun watchCall(active: Boolean) {
+        checkCaller()
+        bluetooth.watchCall(active)
+    }
+
+    override fun recoverHeadset(address: String, directLoss: Boolean): String {
+        checkCaller()
+        return bluetooth.recoverHeadset(address, directLoss)
+    }
+
     override fun audioStatus(address: String): String {
         checkCaller()
         return bluetooth.audioStatus(address)
