@@ -255,6 +255,7 @@ class BLEManager(
         data: ByteArray,
         timestampNanos: Long
     ) {
+        if (timestampNanos > 0 && timestampNanos < (lastLidTimestamp[publicMac] ?: 0L)) return
         lastSeenMap[publicMac] = System.currentTimeMillis()
         val encrypted = data.copyOfRange(data.size - 16, data.size)
 
