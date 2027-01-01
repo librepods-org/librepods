@@ -48,6 +48,18 @@ class ShellBluetooth {
         }
     }
 
+    fun foregroundCamera(): Boolean {
+        if (context.getSystemService(android.media.AudioManager::class.java)?.mode != android.media.AudioManager.MODE_NORMAL || android.view.WindowManagerGlobal.getWindowManagerService()?.isKeyguardLocked != false) return false
+        val tasks = android.app.ActivityTaskManager.getInstance()
+        fun top() = tasks.getTasks(1).firstOrNull()?.topActivity
+        val current = top() ?: return false
+        val camera = android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+            .setPackage(current.packageName)
+        val matches = ActivityThread.getPackageManager()
+            .queryIntentActivities(camera, null, 0L, UserHandle.myUserId())
+        return matches.list.isNotEmpty() && top() == current
+    }
+
     fun setMetadata(address: String, key: Int, value: ByteArray): Boolean {
         val device = adapter.getRemoteDevice(address)
         if (device.bondState != BluetoothDevice.BOND_BONDED) return false

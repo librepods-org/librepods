@@ -630,6 +630,18 @@ class LibrePodsService: Service() {
                     val settings = device.settings.value
                     val action = if (event.bud == StemPressBud.LEFT) settings.leftLongPressAction else settings.rightLongPressAction
                     if (action == StemAction.DIGITAL_ASSISTANT) {
+                        if (getSharedPreferences("camera_stem", MODE_PRIVATE).getBoolean(device.macAddress.value, false)) {
+                            val remote = PrivilegedClient.service.value
+                            if (remote != null && kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                try {
+                                    remote.cameraShutter()
+                                } catch (_: android.os.RemoteException) {
+                                    true
+                                } catch (_: RuntimeException) {
+                                    true
+                                }
+                            }) return@collect
+                        }
                         val intent = Intent(this@LibrePodsService, AssistantActivity::class.java)
                         try {
                             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

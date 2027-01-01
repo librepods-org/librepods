@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import me.kavishdevar.librepods.core.data.StemAction
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,6 +119,7 @@ fun AppleSettingsRoute(
 
     AppleSettingsScreen(
         uiState = uiState,
+        deviceAddress = viewModel.deviceAddress,
 
         setControlCommandInt = { id, value -> viewModel.setControlCommand(id, value) },
         setControlCommandBoolean = { id, value -> viewModel.setControlCommand(id, value) },
@@ -155,6 +158,7 @@ fun AppleSettingsRoute(
 @Composable
 fun AppleSettingsScreen(
     uiState: AppleUiState,
+    deviceAddress: String? = null,
 
     setControlCommandInt: (ControlCommandIdentifier, Int) -> Unit,
     setControlCommandBoolean: (ControlCommandIdentifier, Boolean) -> Unit,
@@ -530,6 +534,25 @@ fun AppleSettingsScreen(
                         checked = state.controlStates[id]?.getOrNull(0) == 0x01.toByte(),
                         onCheckedChange = { setControlCommandBoolean(id, it) },
                         enabled = uiState.isPremium
+                    )
+                }
+            }
+
+            if (deviceAddress != null && uiState.isPremium &&
+                (settings.leftLongPressAction == StemAction.DIGITAL_ASSISTANT ||
+                    settings.rightLongPressAction == StemAction.DIGITAL_ASSISTANT)) {
+                item(key = "camera_space") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "camera_control") {
+                    val prefs = LocalContext.current.getSharedPreferences("camera_stem", 0)
+                    var enabled by remember(deviceAddress) { mutableStateOf(prefs.getBoolean(deviceAddress, false)) }
+                    StyledToggle(
+                        label = stringResource(R.string.camera_stem),
+                        description = stringResource(R.string.camera_stem_hint),
+                        checked = enabled,
+                        onCheckedChange = {
+                            prefs.edit().putBoolean(deviceAddress, it).apply()
+                            enabled = it
+                        }
                     )
                 }
             }

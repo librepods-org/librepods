@@ -42,6 +42,37 @@ class PrivilegedService private constructor(
         return valid && bluetooth.setMetadata(address, key, value.toByteArray())
     }
 
+    // Restrict the remote key to an unlocked foreground camera. Never try a second key.
+    override fun cameraShutter(): Boolean {
+        checkCaller()
+        val identity = Binder.clearCallingIdentity()
+        return try {
+            sendShutter()
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
+    }
+
+    private fun sendShutter(): Boolean {
+        // A cold shell process can fail the first framework cache lookup on Android 17.
+        // Retry only discovery, never the shutter key.
+        val supported = try {
+            bluetooth.foregroundCamera()
+        } catch (e: IllegalStateException) {
+            if (e.message != "ApplicationSharedMemory not initialized") throw e
+            android.util.Log.d("LabShutter", "Retrying camera check")
+            bluetooth.foregroundCamera()
+        } catch (_: LinkageError) {
+            return false
+        }
+        if (!supported) return false
+        val key = ProcessBuilder("/system/bin/input", "keyevent", "KEYCODE_VOLUME_DOWN").start()
+        if (!key.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) {
+            key.destroy()
+        }
+        return true // Consume the gesture even if the camera ignored it.
+    }
+
     override fun destroy() {
         if (Binder.getCallingUid() != Process.SHELL_UID) checkCaller()
         exitProcess(0)
