@@ -65,8 +65,8 @@ class GestureDetector {
     fun startDetection(
         motionReports: StateFlow<AppleMotionReport?>,
         callback: (Boolean) -> Unit
-    ): Boolean {
-        if (isRunning) return false
+    ): Job? {
+        if (isRunning) return null
 
         Log.d(TAG, "Starting gesture detection...")
         isRunning = true
@@ -84,7 +84,7 @@ class GestureDetector {
                 }
             }
         }
-        return true
+        return processingJob
     }
 
     fun stopDetection() {

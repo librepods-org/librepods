@@ -22,6 +22,26 @@ If you are using a supported device/OS combination, you can install LibrePods fr
 
 If you need Xposed because of the [root requirement](#root-requirement), you will have to use the apk/zip from the [GitHub releases](https://github.com/kavishdevar/librepods/releases/latest).
 
+### AirPods in Android Bluetooth settings
+
+On the Android rewrite, LibrePods can show battery levels, charging indicators and product images in Android's device details. The optional helper runs as the Android shell. Pair your AirPods normally and open LibrePods first.
+
+* With Shizuku 13 or later running in ADB mode, turn on **AirPods in Bluetooth settings** in the app settings and approve the request.
+* With a computer and USB debugging enabled, run the following command and keep that terminal open. Set `pkg` to the installed application ID if you use a different build.
+
+```sh
+adb shell '
+  pkg=me.kavishdevar.librepods
+  apk=$(pm path "$pkg" | head -n 1 | cut -d: -f2)
+  test -n "$apk" || exit 1
+  CLASSPATH="$apk" exec app_process /system/bin me.kavishdevar.librepods.privileged.PrivilegedService "$pkg"
+'
+```
+
+Reopen the device details if Android cached the old layout. The layout depends on the phone. Turning the switch off stops updates, but Android may retain previous values. The USB method needs a new start after the app process exits. After a reboot, start Shizuku again or rerun the command.
+
+The shared Binder interface builds on [@EroNiiChan’s proposal in #885](https://github.com/librepods-org/librepods/pull/885).
+
 ### As a system app (root module)
 
 If you want LibrePods to have privileged Bluetooth permissions to 

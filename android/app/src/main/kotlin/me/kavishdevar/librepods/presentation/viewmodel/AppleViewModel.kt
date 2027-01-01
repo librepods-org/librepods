@@ -73,6 +73,7 @@ class AppleViewModel(
     val billingManager = BillingManager
 
     val events = device.events
+    val deviceAddress = device.macAddress.value
 
     private var attObserveJob: Job? = null
 
@@ -178,6 +179,7 @@ class AppleViewModel(
     fun renameDevice(newName: String) = device.renameDevice(newName)
 
 
+    val headTracking get() = device.headTracking
     fun startHeadTracking() = device.startHeadTracking()
     fun stopHeadTracking() = device.stopHeadTracking()
 

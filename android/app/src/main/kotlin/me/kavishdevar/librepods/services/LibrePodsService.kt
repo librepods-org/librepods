@@ -79,6 +79,8 @@ import me.kavishdevar.librepods.presentation.overlays.ProximityCardWindow
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.utils.MediaController
 import me.kavishdevar.librepods.utils.calculateLevel
+import me.kavishdevar.librepods.privileged.PrivilegedClient
+import me.kavishdevar.librepods.privileged.syncBluetoothMetadata
 import java.time.ZoneOffset
 import kotlin.collections.getOrNull
 import kotlin.time.Duration
@@ -168,21 +170,33 @@ class LibrePodsService: Service() {
         }
     }
 
-    private var isCallRinging = false
+    private var callListenerManager: TelephonyManager? = null
+    private var cancelCallGestures: (() -> Unit)? = null
+
+    private fun stopCallGestures() {
+        val cancel = cancelCallGestures ?: return
+        cancelCallGestures = null
+        cancel()
+    }
+
+    private fun AppleDevice.canHandleCallGestures() =
+        settings.value.headGesturesEnabled &&
+        connectionState.value == ConnectionState.CONNECTED &&
+        state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
 
     private val telephonyCallback = object: TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) {
+            if (callListenerManager == null) return
             if (state == TelephonyManager.CALL_STATE_RINGING) {
-                isCallRinging = true
+                if (cancelCallGestures != null) return
                 attemptConnect("phone")
                 _devices.value.values.firstOrNull { device ->
-                    device is AppleDevice &&
-                    device.connectionState.value == ConnectionState.CONNECTED &&
-                    device.state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
+                    device is AppleDevice && device.canHandleCallGestures()
                 }?.let { device ->
-                    (device as AppleDevice).detectHeadGestures { accept ->
-                        if (!isCallRinging) return@detectHeadGestures
-
+                    cancelCallGestures = (device as AppleDevice).detectHeadGestures { accept ->
+                        if (cancelCallGestures == null) return@detectHeadGestures
+                        stopCallGestures()
+                        if (!device.canHandleCallGestures()) return@detectHeadGestures
                         try {
                             val telecomManager = getSystemService(TelecomManager::class.java)
 
@@ -204,25 +218,13 @@ class LibrePodsService: Service() {
                                 ).show()
                                 telecomManager?.endCall()
                             }
-
-                            isCallRinging = false
-                            device.stopHeadTracking()
-
                         } catch (e: Exception) {
-                            Log.e(TAG, "Error accepting call", e)
+                            Log.e(TAG, "Could not handle call gesture", e)
                         }
                     }
                 }
             } else {
-                if (isCallRinging) {
-                    _devices.value.values.firstOrNull { device ->
-                        device is AppleDevice &&
-                        device.connectionState.value == ConnectionState.CONNECTED &&
-                        device.state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
-                    }?.let { device ->
-                        (device as AppleDevice).stopHeadTracking()
-                    }
-                }
+                stopCallGestures()
             }
         }
     }
@@ -266,6 +268,7 @@ class LibrePodsService: Service() {
     override fun onCreate() {
         super.onCreate()
 
+        PrivilegedClient.start(this)
         observeAppSettings()
 
         registerBluetoothReceivers()
@@ -287,12 +290,8 @@ class LibrePodsService: Service() {
             checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
         ) {
-            val telephonyManager = getSystemService(TelephonyManager::class.java)
-
-            telephonyManager.registerTelephonyCallback(
-                mainExecutor,
-                telephonyCallback
-            )
+            callListenerManager = getSystemService(TelephonyManager::class.java)
+            callListenerManager?.registerTelephonyCallback(mainExecutor, telephonyCallback)
         }
 
         startForegroundNotification()
@@ -340,8 +339,12 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        callListenerManager?.unregisterTelephonyCallback(telephonyCallback)
+        callListenerManager = null
+        stopCallGestures()
         unregisterBluetoothReceivers()
         bleManager.stop()
+        PrivilegedClient.stop()
         serviceCoroutineScope.cancel("Service stopped")
         super.onDestroy()
     }
@@ -558,6 +561,7 @@ class LibrePodsService: Service() {
                 observeAppleState(device)
                 observeAppleSettings(device)
                 observeAppleMetadata(device)
+                serviceCoroutineScope.launch { syncBluetoothMetadata(device) }
                 observeAppleMicrophoneFrames(device)
             }
         }
@@ -720,48 +724,6 @@ class LibrePodsService: Service() {
                         if (proximityCardWindow.isVisible) proximityCardWindow.updateBatteries(state.battery)
 
                         updateDeviceNotification(device = device)
-
-                        // TODO:Shizuku
-                        /* Log.d(TAG, "updating bluetooth metadata")
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_CASE_BATTERY,
-                            state.battery.find { it.component == BatteryComponent.CASE }?.level.toString()
-                                .toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_CASE_CHARGING,
-                            (if (state.battery.find { it.component == BatteryComponent.CASE }?.status == BatteryStatus.CHARGING
-                                || state.battery.find { it.component == BatteryComponent.CASE }?.status == BatteryStatus.OPTIMIZED_CHARGING
-                            ) "1" else "0").toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_LEFT_BATTERY,
-                            state.battery.find { it.component == BatteryComponent.LEFT }?.level.toString()
-                                .toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_LEFT_CHARGING,
-                            (if (state.battery.find { it.component == BatteryComponent.LEFT }?.status == BatteryStatus.CHARGING
-                                || state.battery.find { it.component == BatteryComponent.LEFT }?.status == BatteryStatus.OPTIMIZED_CHARGING
-                            ) "1" else "0").toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_BATTERY,
-                            state.battery.find { it.component == BatteryComponent.RIGHT }?.level.toString()
-                                .toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_CHARGING,
-                            (if (state.battery.find { it.component == BatteryComponent.RIGHT }?.status == BatteryStatus.CHARGING
-                                || state.battery.find { it.component == BatteryComponent.RIGHT }?.status == BatteryStatus.OPTIMIZED_CHARGING
-                            ) "1" else "0").toByteArray()
-                        ) */
                     }
 
                     state.componentState != previousState.componentState -> {
@@ -918,8 +880,6 @@ class LibrePodsService: Service() {
                     Log.d(TAG, "metadata: $metadata")
 
                     appleRepository.saveMetadata(device.macAddress, metadata)
-
-                    setAppleBluetoothMetadata(device)
 
                     val notificationManager = getSystemService(NotificationManager::class.java)
                     val channel =
@@ -1439,71 +1399,6 @@ class LibrePodsService: Service() {
                 Log.d(TAG, "U SDK Extension <7")
             }
         }
-    }
-
-    // TODO: Shizuku
-    private fun setAppleBluetoothMetadata(
-        @Suppress("unused") device: AppleDevice
-    ) {
-        /* val macAddress = device.macAddress.value
-        val metadata = device.metadata.value
-        val spec = AirPodsSpecs.getSpec(metadata.model)
-
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_MAIN_ICON,
-            resToUri(spec.primaryImageRes).toString().toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress, BluetoothMetadata.METADATA_MODEL_NAME, metadata.modelNumber.toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_DEVICE_TYPE,
-            BluetoothMetadata.DEVICE_TYPE_UNTETHERED_HEADSET.toByteArray()
-        )
-        spec.caseImageRes?.let {
-            shizuku.setMetadata(
-                macAddress,
-                BluetoothMetadata.METADATA_UNTETHERED_CASE_ICON,
-                resToUri(it).toString().toByteArray()
-            )
-        }
-//        shizuku.setMetadata(
-//            macAddress,
-//            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_ICON,
-//            resToUri(spec.components.find { it.type == DeviceComponent.RIGHT }.imageRes).toString().toByteArray()
-//        )
-//        shizuku.setMetadata(
-//            macAddress,
-//            BluetoothMetadata.METADATA_UNTETHERED_LEFT_ICON,
-//            resToUri(spec.components.find { it.type == DeviceComponent.LEFT }.imageRes).toString().toByteArray()
-//        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_MANUFACTURER_NAME,
-            metadata.manufacturer.toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress, BluetoothMetadata.METADATA_COMPANION_APP, "me.kavishdevar.librepods".toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_UNTETHERED_CASE_LOW_BATTERY_THRESHOLD,
-            "20".toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_UNTETHERED_LEFT_LOW_BATTERY_THRESHOLD,
-            "20".toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_LOW_BATTERY_THRESHOLD,
-            "20".toByteArray()
-        )
-        Log.d(TAG, "Metadata set for apple device ${device.macAddress.toRedactedString()}")
-     */
     }
 }
 

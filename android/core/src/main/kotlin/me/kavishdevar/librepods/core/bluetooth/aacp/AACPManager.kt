@@ -59,7 +59,6 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.BatterySource
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.DeviceComponent
-import me.kavishdevar.librepods.core.utils.HeadTracking
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.time.Clock
@@ -1152,7 +1151,7 @@ class AACPManager(private val device: AppleDevice) {
                 SensorServiceType.CMA,
                 SensorServiceType.DEVMOTION6 -> {
                     val payload = data.command.payload.toByteArray()
-                    if (!HeadTracking.updateFromPayload(payload)) {
+                    if (!device.headTracking.updateFromPayload(payload)) {
                         Log.d(TAG, "Ignoring invalid motion report: ${payload.toHexString()}")
                         return
                     }

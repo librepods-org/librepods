@@ -74,6 +74,7 @@ android {
         }
     }
     namespace = "me.kavishdevar.librepods"
+    buildFeatures.aidl = true
     compileSdk = 37
 
     defaultConfig {
@@ -153,6 +154,9 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":privileged"))
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.accompanist.permissions)
     implementation(libs.androidx.core.ktx)
