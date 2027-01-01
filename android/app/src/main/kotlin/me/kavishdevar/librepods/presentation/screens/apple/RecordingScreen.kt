@@ -1,6 +1,11 @@
 package me.kavishdevar.librepods.presentation.screens.apple
 
 import android.content.Intent
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import me.kavishdevar.librepods.audio.ClipPlayer
 import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -74,6 +79,7 @@ fun RecordingScreenRoute(
     val context = LocalContext.current.applicationContext
 
     RecordingScreen(
+        address = viewModel.deviceAddress,
         uiState = uiState,
         navigateBack = navigateBack,
         recordings = recordings,
@@ -89,6 +95,7 @@ fun RecordingScreenRoute(
 
 @Composable
 fun RecordingScreen(
+    address: String,
     uiState: AppleUiState,
     navigateBack: (() -> Unit)?,
     recordings: List<Recording>,
@@ -114,6 +121,19 @@ fun RecordingScreen(
     )
 
     val context = LocalContext.current
+    val player = remember(address, context) { ClipPlayer(context, address) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, player) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) player.stop() }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            player.stop()
+        }
+    }
+    LaunchedEffect(state.recordingState.isRecording, recordings) {
+        if (state.recordingState.isRecording || recordings.none { it.file == player.playing }) player.stop()
+    }
     val backdrop = rememberLayerBackdrop()
     val showDeleteDialog = remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Recording?>(null) }
@@ -258,6 +278,12 @@ fun RecordingScreen(
                                         orientation = StyledListItemOrientation.Vertical,
                                         trailingContent = {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                                TextButton(
+                                                    enabled = !state.recordingState.isRecording,
+                                                    onClick = { player.toggle(it.file) }
+                                                ) {
+                                                    Text(stringResource(if (player.playing == it.file) R.string.stop_playing else R.string.play_local))
+                                                }
                                                 TextButton(onClick = {
                                                     val intent = Intent(Intent.ACTION_SEND).apply {
                                                         type = "audio/wav"
@@ -269,6 +295,7 @@ fun RecordingScreen(
                                                     Text(stringResource(R.string.share_recording))
                                                 }
                                                 IconButton(onClick = {
+                                                    if (player.playing == it.file) player.stop()
                                                     pendingDelete = it
                                                     showDeleteDialog.value = true
                                                 }) {
@@ -299,7 +326,10 @@ fun RecordingScreen(
                 onClick = if (state.recordingState.isRecording) {
                     stopRecording
                 } else {
-                    startRecording
+                    {
+                        player.stop()
+                        startRecording()
+                    }
                 }
             ) {
                 Text(
