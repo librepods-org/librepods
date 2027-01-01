@@ -4,8 +4,8 @@
     android:toDegrees="270">
     <shape
         android:shape="ring"
-        android:innerRadiusRatio="3.0"
-        android:thickness="6dp"
+        android:innerRadiusRatio="2.6"
+        android:thicknessRatio="12"
         android:useLevel="true">
         <solid android:color="#00D85B" />
         <corners android:radius="10dp" />

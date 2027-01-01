@@ -18,7 +18,52 @@
 
 package me.kavishdevar.librepods.presentation.widgets
 
+import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import kotlin.io.encoding.ExperimentalEncodingApi
+import android.content.Context
+import android.util.SizeF
+import android.util.TypedValue
+import android.widget.RemoteViews
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.onSubscription
+import me.kavishdevar.librepods.R
 
-class BatteryWidget : AppWidgetProvider()
+class BatteryWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        updates.tryEmit(Unit)
+    }
+
+    companion object {
+        private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        internal val refresh = updates.onSubscription { emit(Unit) }
+
+        internal fun layouts(views: RemoteViews, showPhone: Boolean): RemoteViews {
+            val columns = if (showPhone) 4 else 3
+            val large = RemoteViews(views)
+            val compact = RemoteViews(views)
+            compact.setSizes(28f, 14f, 16f)
+            // A launcher can reapply either variant to the same views after a resize.
+            views.setSizes(42f, 20f, 18f)
+            large.setSizes(64f, 30f, 28f)
+            return RemoteViews(mapOf(SizeF(1f, 1f) to compact, SizeF(48f * columns, 62f) to views, SizeF(72f * columns, 112f) to large))
+        }
+
+        private fun RemoteViews.setSizes(ring: Float, icon: Float, labelHeight: Float) {
+            fun square(id: Int, size: Float) {
+                setViewLayoutWidth(id, size, TypedValue.COMPLEX_UNIT_DIP)
+                setViewLayoutHeight(id, size, TypedValue.COMPLEX_UNIT_DIP)
+            }
+
+            fun component(frame: Int, image: Int, label: Int) {
+                square(frame, ring)
+                square(image, icon)
+                setViewLayoutHeight(label, labelHeight, TypedValue.COMPLEX_UNIT_DIP)
+            }
+
+            component(R.id.phone_battery_ring, R.id.phone_battery_icon, R.id.phone_battery_widget)
+            component(R.id.left_battery_ring, R.id.left_battery_icon, R.id.left_battery_widget)
+            component(R.id.right_battery_ring, R.id.right_battery_icon, R.id.right_battery_widget)
+            component(R.id.case_battery_ring, R.id.case_battery_icon, R.id.case_battery_widget)
+        }
+    }
+}
