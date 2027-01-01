@@ -417,10 +417,12 @@ class LibrePodsService: Service() {
     }
 
     private fun loadDevices() {
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
         val bluetoothAdapter = getSystemService(BluetoothManager::class.java).adapter
         val bondedDevices = bluetoothAdapter.bondedDevices
 
         bondedDevices.forEach { bluetoothDevice ->
+            if (MacAddress(bluetoothDevice.address) in devices.value) return@forEach
             val device = createDevice(bluetoothDevice)
             if (device != null) {
                 val notificationManager = getSystemService(NotificationManager::class.java)
@@ -447,7 +449,10 @@ class LibrePodsService: Service() {
             if (action == BluetoothAdapter.ACTION_STATE_CHANGED) {
                 when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                     BluetoothAdapter.STATE_OFF -> bleManager.stop()
-                    BluetoothAdapter.STATE_ON -> bleManager.start()
+                    BluetoothAdapter.STATE_ON -> {
+                        loadDevices()
+                        bleManager.start()
+                    }
                 }
                 return
             }
