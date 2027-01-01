@@ -77,6 +77,8 @@ import me.kavishdevar.librepods.presentation.components.apple.HearingHealthSetti
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.components.apple.PressAndHoldSettings
 import me.kavishdevar.librepods.presentation.components.primitives.StyledButton
+import me.kavishdevar.librepods.presentation.components.primitives.StyledList
+import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
@@ -555,13 +557,6 @@ fun AppleSettingsScreen(
                 )
             }
 
-            item(key = "spacer_accessibility") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "accessibility") {
-                StyledListItem(
-                    contentText = stringResource(R.string.accessibility), onClick = navigateToAccessibility
-                )
-            }
-
             if (baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION) && (metadata.version3.isNotBlank() && metadata.version3.first().digitToInt() >= 8)) {
                 item(key = "spacer_off_listening") { Spacer(modifier = Modifier.height(16.dp)) }
                 item(key = "off_listening") {
@@ -575,12 +570,18 @@ fun AppleSettingsScreen(
                 }
             }
 
-            item(key = "spacer_overlay_settings") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "overlay_settings") {
-                StyledListItem(
-                    contentText = stringResource(R.string.overlay_settings),
-                    onClick = navigateToOverlaySettings
-                )
+            item(key = "spacer_customize") { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "customize") {
+                StyledList(title = stringResource(R.string.customize)) {
+                    styledListItem(
+                        contentText = stringResource(R.string.accessibility),
+                        onClick = navigateToAccessibility
+                    )
+                    styledListItem(
+                        contentText = stringResource(R.string.overlay_settings),
+                        onClick = navigateToOverlaySettings
+                    )
+                }
             }
 
             item(key = "spacer_about") { Spacer(modifier = Modifier.height(32.dp)) }
