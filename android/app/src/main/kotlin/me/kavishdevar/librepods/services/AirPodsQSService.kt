@@ -69,7 +69,7 @@ class AirPodsQSService : TileService() {
         val (label, icon) = listeningModeResources(modes?.current)
         tile.state = if (modes == null) Tile.STATE_UNAVAILABLE else Tile.STATE_ACTIVE
         tile.label = getString(label)
-        tile.subtitle = modes?.name
+        tile.subtitle = modes?.let { it.battery?.let { level -> "${modes.name} · $level%" } ?: it.name }
         tile.icon = Icon.createWithResource(this, icon)
         tile.updateTile()
     }

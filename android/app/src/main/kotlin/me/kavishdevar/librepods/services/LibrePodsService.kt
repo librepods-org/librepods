@@ -628,7 +628,7 @@ class LibrePodsService: Service() {
             device.state.collect { state ->
                 val deviceSettings = device.settings.value
 
-                if (state.controlStates != previousState.controlStates) updateListeningModes()
+                if (state.controlStates != previousState.controlStates || state.battery != previousState.battery) updateListeningModes()
 
                 if (state.aacpPackets != previousState.aacpPackets) {
                     if (!appDataRepository.state.value.hasConnectedToAACP) {

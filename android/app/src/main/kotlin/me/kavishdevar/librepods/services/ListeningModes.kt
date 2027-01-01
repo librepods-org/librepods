@@ -1,6 +1,7 @@
 package me.kavishdevar.librepods.services
 
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AirPodsModel
@@ -16,7 +17,8 @@ internal data class ListeningModes(
     val name: String,
     val current: Int?,
     val allowOff: Boolean,
-    val adaptive: Boolean
+    val adaptive: Boolean,
+    val battery: Int? = null
 ) {
     val available = buildList {
         if (allowOff) add(NoiseControlMode.OFF.ordinal + 1)
@@ -48,7 +50,8 @@ internal fun AppleDevice.listeningModes(): ListeningModes? {
         info.name,
         snapshot.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.firstOrNull()?.toInt(),
         snapshot.showsOff(info.model),
-        info.model != AirPodsModel.UNKNOWN && BaseCapability.ADAPTIVE_AUDIO in capabilities
+        info.model != AirPodsModel.UNKNOWN && BaseCapability.ADAPTIVE_AUDIO in capabilities,
+        battery = snapshot.battery.filter { it.component != BatteryComponent.CASE && it.level in 0..100 }.minOfOrNull { it.level }
     )
 }
 
