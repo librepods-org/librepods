@@ -16,6 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+#include <android/api-level.h>
 #include <android/log.h>
 #include <cstring>
 #include <string>
@@ -49,26 +50,29 @@ uint8_t fake_l2c_fcr_chk_chan_modes(void *p_ccb) {
 static tBTA_STATUS (*original_BTA_DmSetLocalDiRecord)(tSDP_DI_RECORD *, uint32_t *) = nullptr;
 
 tBTA_STATUS fake_BTA_DmSetLocalDiRecord(tSDP_DI_RECORD *p_device_info, uint32_t *p_handle) {
-
     LOGI("fake_BTA_DmSetLocalDiRecord called");
 
-    if (original_BTA_DmSetLocalDiRecord &&
-        enableSdpHook.load(std::memory_order_relaxed))
-        original_BTA_DmSetLocalDiRecord(p_device_info, p_handle);
+    if (!original_BTA_DmSetLocalDiRecord) {
+        LOGE("fake_BTA_DmSetLocalDiRecord: original function is null");
+        return BTA_FAILURE;
+    }
 
-    LOGI("fake_BTA_DmSetLocalDiRecord: modifying vendor to 0x004C, vendor_id_source to 0x0001");
+    if (!enableSdpHook.load(std::memory_order_acquire)) {
+        LOGI("fake_BTA_DmSetLocalDiRecord: sdp hook disabled, forwarding original record");
+        const tBTA_STATUS status = original_BTA_DmSetLocalDiRecord(p_device_info, p_handle);
+        LOGI("fake_BTA_DmSetLocalDiRecord: returning status %d", status);
+        return status;
+    }
 
     if (p_device_info) {
+        LOGI("fake_BTA_DmSetLocalDiRecord: modifying vendor to 0x004C, vendor_id_source to 0x0001");
         p_device_info->vendor = 0x004C;
         p_device_info->vendor_id_source = 0x0001;
     }
 
-    LOGI("fake_BTA_DmSetLocalDiRecord: returning status %d",
-         original_BTA_DmSetLocalDiRecord ? original_BTA_DmSetLocalDiRecord(p_device_info, p_handle)
-                                         : BTA_FAILURE);
-    return original_BTA_DmSetLocalDiRecord ? original_BTA_DmSetLocalDiRecord(p_device_info,
-                                                                             p_handle)
-                                           : BTA_FAILURE;
+    const tBTA_STATUS status = original_BTA_DmSetLocalDiRecord(p_device_info, p_handle);
+    LOGI("fake_BTA_DmSetLocalDiRecord: returning status %d", status);
+    return status;
 }
 
 
@@ -112,6 +116,9 @@ static bool hookLibrary(const char *libname) {
     const char *shstr = reinterpret_cast<const char *>(
             file.data() + shdr[eh->e_shstrndx].sh_offset);
 
+    const int api_level = android_get_device_api_level();
+    const bool need_chk_hook = api_level < 37;
+
     uint64_t chk_offset = 0;
     uint64_t sdp_offset = 0;
 
@@ -125,7 +132,9 @@ static bool hookLibrary(const char *libname) {
             std::vector<uint8_t> decompressed;
 
             if (decompressXZ(compressed.data(), compressed.size(), decompressed)) {
-                chk_offset = findSymbolOffset(decompressed, "l2c_fcr_chk_chan_modes");
+                if (need_chk_hook) {
+                    chk_offset = findSymbolOffset(decompressed, "l2c_fcr_chk_chan_modes");
+                }
                 sdp_offset = findSymbolOffset(decompressed, "BTA_DmSetLocalDiRecord");
             } else {
                 LOGE("debugdata decompress failed");
@@ -135,7 +144,7 @@ static bool hookLibrary(const char *libname) {
         }
     }
 
-    if (!chk_offset) {
+    if (need_chk_hook && !chk_offset) {
         LOGI("fallback dynsym chk");
         chk_offset = findSymbolOffsetDynsym(file, "l2c_fcr_chk_chan_modes");
     }
@@ -152,11 +161,13 @@ static bool hookLibrary(const char *libname) {
         return false;
     }
 
-    if (chk_offset) {
+    if (need_chk_hook && chk_offset) {
         void *target = reinterpret_cast<void *>(base + chk_offset);
         hook_func(target, (void *) fake_l2c_fcr_chk_chan_modes,
                   (void **) &original_l2c_fcr_chk_chan_modes);
         LOGI("hooked chk");
+    } else if (!need_chk_hook) {
+        LOGI("skipping l2c_fcr_chk_chan_modes hook on Android 17+ (API %d)", api_level);
     }
 
     if (sdp_offset) {
@@ -189,7 +200,7 @@ NativeOnModuleLoaded native_init(const NativeAPIEntries *entries) {
     LOGI("native_init called with entries: %p", entries);
     hook_func = (HookFunType) entries->hook_func;
     LOGI("LibrePodsNativeHook initialized, sdp hook enabled: %d",
-         enableSdpHook.load(std::memory_order_relaxed));
+         enableSdpHook.load(std::memory_order_acquire));
     return on_library_loaded;
 }
 
@@ -197,7 +208,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_me_kavishdevar_librepods_utils_NativeBridge_setSdpHook(JNIEnv *, jobject thiz,
                                                             jboolean enable) {
     LOGI("setSdpHook called with enable: %d", enable);
-    enableSdpHook.store(enable, std::memory_order_relaxed);
+    enableSdpHook.store(enable, std::memory_order_release);
 
     LOGI("sdp hook enabled: %d", enable);
 }
