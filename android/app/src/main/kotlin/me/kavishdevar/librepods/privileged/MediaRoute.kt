@@ -50,7 +50,7 @@ internal class MediaRoute(context: Context) {
         return switch(service, device, true)
     }
 
-    private fun switch(service: ILibrePodsPrivilegedService, device: Device<*, *, *>, active: Boolean): Boolean {
+    fun switch(service: ILibrePodsPrivilegedService, device: Device<*, *, *>, active: Boolean): Boolean {
         return try {
             if (device.connectionState.value != ConnectionState.CONNECTED ||
                 audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive) return false

@@ -504,6 +504,15 @@ fun DeviceListScreen(
                         orientation = StyledListItemOrientation.Vertical
                     )
 
+                    if (device is AppleDevice) {
+                        var finding by remember(device) { mutableStateOf(false) }
+                        StyledListItem(
+                            content = { Text(stringResource(R.string.find_buds)) },
+                            onClick = { finding = true }
+                        )
+                        if (finding) FindDevice(device) { finding = false }
+                    }
+
                     if (connectionState == ConnectionState.CONNECTED) {
                         when (deviceState) {
                             is AppleState -> {

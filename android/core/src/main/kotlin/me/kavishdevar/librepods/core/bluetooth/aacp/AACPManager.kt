@@ -315,6 +315,7 @@ class AACPManager(private val device: AppleDevice) {
 
                 device.updateState {
                     it.copy(
+                        earReportTime = android.os.SystemClock.elapsedRealtime(),
                         componentState = earDetectionResponsePacket.componentStates,
                         aacpPackets = it.aacpPackets + earDetectionResponsePacket
                     )
