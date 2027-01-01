@@ -311,7 +311,8 @@ class BLEManager(
         }
 
         val caseCanBeOpen = (!isLeftInEar || !isRightInEar) && batteries.any { it.status == BatteryStatus.CHARGING || it.status == BatteryStatus.OPTIMIZED_CHARGING }
-        val lidOpen = ((lid shr 3) and 0x01) == 0 && caseCanBeOpen
+        val reportedOpen = lid and 8 == 0
+        val lidOpen = reportedOpen && caseCanBeOpen
 
         val device = (getDevices()[publicMac] as? AppleDevice)
 
@@ -357,10 +358,11 @@ class BLEManager(
                 Log.d(TAG, "state changed for ${device.macAddress.toRedactedString()}: $state")
             }
 
-            if (previousState.caseLidOpen != lidOpen) {
+            if (previousState.caseLidOpen != lidOpen || previousState.reportedLidOpen != reportedOpen) {
                 device.updateState {
                     it.copy(
-                        caseLidOpen = lidOpen
+                        caseLidOpen = lidOpen,
+                        reportedLidOpen = reportedOpen
                     )
                 }
                 Log.d(TAG, "case lid open changed for ${device.macAddress.toRedactedString()}: $lidOpen")

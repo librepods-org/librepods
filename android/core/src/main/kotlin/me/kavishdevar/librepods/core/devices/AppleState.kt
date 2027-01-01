@@ -24,6 +24,7 @@ data class AppleState(
 
     val state: AccessoryState = AccessoryState.Unknown, // from BLE
     val caseLidOpen: Boolean = false,
+    val reportedLidOpen: Boolean = false,
     val lastDisconnected: Long = -1L,
 
     val componentState: Set<DeviceComponentState> = emptySet(),
