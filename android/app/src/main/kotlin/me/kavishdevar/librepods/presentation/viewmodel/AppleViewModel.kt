@@ -73,6 +73,7 @@ class AppleViewModel(
     val billingManager = BillingManager
 
     val events = device.events
+    val deviceAddress = device.macAddress.value
 
     private var attObserveJob: Job? = null
 
@@ -140,7 +141,7 @@ class AppleViewModel(
     )
 
     fun disconnect() = device.disconnect()
-    fun recordings(): List<Recording> = recordingRepository.recordings()
+    val recordings = recordingRepository.savedRecordings
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: ByteArray): Boolean =
         device.setControlCommand(identifier, value)
@@ -170,6 +171,12 @@ class AppleViewModel(
 
     fun startRecording() = device.startRecording(recordingRepository.createRecording())
     fun stopRecording() = device.stopRecording()
+
+    fun deleteRecording(recording: Recording, onFailure: () -> Unit) {
+        viewModelScope.launch {
+            if (!recordingRepository.delete(recording)) onFailure()
+        }
+    }
 
     fun toggleListeningMode(modeBit: Int) = device.toggleListeningMode(modeBit)
 

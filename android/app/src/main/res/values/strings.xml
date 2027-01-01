@@ -291,6 +291,12 @@
     <string name="privacy_policy">Privacy Policy</string>
     <string name="i_agree">I agree</string>
     <string name="recorder">Recorder</string>
+    <string name="share_recording">Share</string>
+    <string name="delete">Delete</string>
+    <string name="delete_recording">Delete recording from %1$s</string>
+    <string name="delete_recording_title">Delete recording?</string>
+    <string name="delete_recording_message">The recording from %1$s will be permanently deleted.</string>
+    <string name="delete_recording_failed">Couldn’t delete the recording.</string>
     <string name="recordings">Recordings</string>
     <string name="recorder_description">Use AirPods high-quality microphone to record audio.</string>
     <string name="heart_rate">Heart Rate</string>
@@ -463,4 +469,7 @@
     <string name="show_close_button">Show close button</string>
     <string name="angular_velocity">Angular velocity</string>
     <string name="test_head_gestures">Test Head Gestures</string>
+    <string name="play_local">Play</string>
+    <string name="stop_playing">Stop</string>
+    <string name="clip_failed">Check the WAV file and the stereo output to these earbuds.</string>
 </resources>

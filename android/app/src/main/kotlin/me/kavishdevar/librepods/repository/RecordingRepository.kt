@@ -2,6 +2,14 @@ package me.kavishdevar.librepods.repository
 
 import android.content.Context
 import android.os.Environment
+import android.os.FileObserver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.core.data.recording.Recording
 import java.io.File
 import kotlin.time.Clock
@@ -33,13 +41,32 @@ class RecordingRepository(
         )
     }
 
+    suspend fun delete(recording: Recording): Boolean = withContext(Dispatchers.IO) {
+        val file = recording.file
+        file.parentFile == recordingsDir && file.extension == "wav" && file.isFile && file.delete()
+    }
+
+    val savedRecordings = callbackFlow {
+        val events = FileObserver.MOVED_TO or FileObserver.MOVED_FROM or FileObserver.DELETE
+        val observer = object : FileObserver(recordingsDir, events) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path?.endsWith(".wav") == true) trySend(Unit)
+            }
+        }
+        observer.startWatching()
+        trySend(Unit)
+        awaitClose { observer.stopWatching() }
+    }.conflate()
+        .map { recordings() }
+        .flowOn(Dispatchers.IO)
+
     fun recordings(): List<Recording> =
         recordingsDir
-            .listFiles { f -> f.extension == "wav" }
+            .listFiles { f -> f.extension == "wav" && f.isFile }
             ?.sortedByDescending(File::lastModified)
-            ?.map {
+            ?.mapNotNull {
                 Recording(
-                    uuid = Uuid.parse(it.name.split("_")[0]),
+                    uuid = Uuid.parseOrNull(it.name.substringBefore('_')) ?: return@mapNotNull null,
                     file = it,
                     createdAt = Instant.fromEpochMilliseconds(it.lastModified())
                 )
