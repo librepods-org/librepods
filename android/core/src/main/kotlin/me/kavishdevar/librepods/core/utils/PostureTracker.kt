@@ -7,7 +7,7 @@ import me.kavishdevar.librepods.core.data.headtracking.NeckPosture
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
-object PostureTracker {
+class PostureTracker {
     private var neutralPitchDeg: Float = 0f
     private var neutralRollDeg: Float = 0f
 

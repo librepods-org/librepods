@@ -170,21 +170,33 @@ class LibrePodsService: Service() {
         }
     }
 
-    private var isCallRinging = false
+    private var callListenerManager: TelephonyManager? = null
+    private var cancelCallGestures: (() -> Unit)? = null
+
+    private fun stopCallGestures() {
+        val cancel = cancelCallGestures ?: return
+        cancelCallGestures = null
+        cancel()
+    }
+
+    private fun AppleDevice.canHandleCallGestures() =
+        settings.value.headGesturesEnabled &&
+        connectionState.value == ConnectionState.CONNECTED &&
+        state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
 
     private val telephonyCallback = object: TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) {
+            if (callListenerManager == null) return
             if (state == TelephonyManager.CALL_STATE_RINGING) {
-                isCallRinging = true
+                if (cancelCallGestures != null) return
                 attemptConnect("phone")
                 _devices.value.values.firstOrNull { device ->
-                    device is AppleDevice &&
-                    device.connectionState.value == ConnectionState.CONNECTED &&
-                    device.state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
+                    device is AppleDevice && device.canHandleCallGestures()
                 }?.let { device ->
-                    (device as AppleDevice).detectHeadGestures { accept ->
-                        if (!isCallRinging) return@detectHeadGestures
-
+                    cancelCallGestures = (device as AppleDevice).detectHeadGestures { accept ->
+                        if (cancelCallGestures == null) return@detectHeadGestures
+                        stopCallGestures()
+                        if (!device.canHandleCallGestures()) return@detectHeadGestures
                         try {
                             val telecomManager = getSystemService(TelecomManager::class.java)
 
@@ -206,25 +218,13 @@ class LibrePodsService: Service() {
                                 ).show()
                                 telecomManager?.endCall()
                             }
-
-                            isCallRinging = false
-                            device.stopHeadTracking()
-
                         } catch (e: Exception) {
-                            Log.e(TAG, "Error accepting call", e)
+                            Log.e(TAG, "Could not handle call gesture", e)
                         }
                     }
                 }
             } else {
-                if (isCallRinging) {
-                    _devices.value.values.firstOrNull { device ->
-                        device is AppleDevice &&
-                        device.connectionState.value == ConnectionState.CONNECTED &&
-                        device.state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
-                    }?.let { device ->
-                        (device as AppleDevice).stopHeadTracking()
-                    }
-                }
+                stopCallGestures()
             }
         }
     }
@@ -290,12 +290,8 @@ class LibrePodsService: Service() {
             checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
         ) {
-            val telephonyManager = getSystemService(TelephonyManager::class.java)
-
-            telephonyManager.registerTelephonyCallback(
-                mainExecutor,
-                telephonyCallback
-            )
+            callListenerManager = getSystemService(TelephonyManager::class.java)
+            callListenerManager?.registerTelephonyCallback(mainExecutor, telephonyCallback)
         }
 
         startForegroundNotification()
@@ -343,6 +339,9 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        callListenerManager?.unregisterTelephonyCallback(telephonyCallback)
+        callListenerManager = null
+        stopCallGestures()
         unregisterBluetoothReceivers()
         bleManager.stop()
         PrivilegedClient.stop()
