@@ -40,10 +40,12 @@ class BatteryWidget : AppWidgetProvider() {
         internal fun layouts(views: RemoteViews, showPhone: Boolean): RemoteViews {
             val columns = if (showPhone) 4 else 3
             val large = RemoteViews(views)
+            val compact = RemoteViews(views)
+            compact.setSizes(28f, 14f, 16f)
             // A launcher can reapply either variant to the same views after a resize.
             views.setSizes(42f, 20f, 18f)
             large.setSizes(64f, 30f, 28f)
-            return RemoteViews(mapOf(SizeF(1f, 1f) to views, SizeF(72f * columns, 112f) to large))
+            return RemoteViews(mapOf(SizeF(1f, 1f) to compact, SizeF(48f * columns, 62f) to views, SizeF(72f * columns, 112f) to large))
         }
 
         private fun RemoteViews.setSizes(ring: Float, icon: Float, labelHeight: Float) {
