@@ -86,6 +86,7 @@ fun IslandContent(
     onClosed: () -> Unit = {},
     resetTimer: () -> Unit = {},
 
+    showAdaptive: Boolean = true,
     showOffListeningMode: Boolean,
     noiseControlModeValue: Int,
     onNoiseControlModeChanged: (Int) -> Unit,
@@ -437,6 +438,7 @@ fun IslandContent(
                 ){
                     NoiseControlSettings(
                         modifier = Modifier.fillMaxHeight(),
+                        showAdaptive = showAdaptive,
                         showOffListeningMode = showOffListeningMode,
                         noiseControlModeValue = noiseControlModeValue,
                         onNoiseControlModeChanged = onNoiseControlModeChanged,
