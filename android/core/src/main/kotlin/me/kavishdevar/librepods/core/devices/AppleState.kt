@@ -26,6 +26,7 @@ data class AppleState(
     val caseLidOpen: Boolean = false,
     val lastDisconnected: Long = -1L,
 
+    val earReportTime: Long = 0L,
     val componentState: Set<DeviceComponentState> = emptySet(),
 
     val conversationAwarenessState: Int = 0,

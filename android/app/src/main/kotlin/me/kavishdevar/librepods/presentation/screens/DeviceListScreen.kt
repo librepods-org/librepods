@@ -70,6 +70,7 @@ import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
+import me.kavishdevar.librepods.privileged.PrivilegedClient
 import me.kavishdevar.librepods.data.app.DesignSystem
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.components.primitives.StyledIconButton
@@ -82,6 +83,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.design.LocalDesign
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.utils.createAirPodsBatteryRichText
+import me.kavishdevar.librepods.services.showsOff
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -157,7 +159,9 @@ fun DeviceListScreen(
             Spacer(modifier = Modifier.height(topPadding))
 
             devices.forEach { (macAddress, device) ->
-                val connectionState by device.connectionState.collectAsState()
+                val state by device.connectionState.collectAsState()
+                val pending = device is AppleDevice && device.manualConnectPending.collectAsState().value
+                val connectionState = if (pending && state != ConnectionState.CONNECTED) ConnectionState.CONNECTING else state
                 val deviceState by device.state.collectAsState()
                 val deviceMetadata by device.metadata.collectAsState()
 
@@ -364,7 +368,7 @@ fun DeviceListScreen(
                             Box(
                                 modifier = Modifier
                                     .size(72.dp)
-                                    .pointerInput(Unit) {
+                                    .pointerInput(device, connectionState) {
                                         detectTapGestures(
                                             onPress = {
                                                 pressed = true
@@ -374,8 +378,9 @@ fun DeviceListScreen(
                                             onTap = {
                                                 CoroutineScope(Dispatchers.IO).launch {
                                                     when (connectionState) {
-                                                        ConnectionState.CONNECTED -> device.disconnect()
-                                                        ConnectionState.AVAILABLE -> device.connect()
+                                                        ConnectionState.CONNECTED -> PrivilegedClient.manualConnection(device, false)
+                                                        ConnectionState.AVAILABLE,
+                                                        ConnectionState.DISCONNECTED -> PrivilegedClient.manualConnection(device, true)
                                                         else -> {}
                                                     }
                                                 }
@@ -499,25 +504,36 @@ fun DeviceListScreen(
                         orientation = StyledListItemOrientation.Vertical
                     )
 
+                    if (device is AppleDevice) {
+                        var finding by remember(device) { mutableStateOf(false) }
+                        StyledListItem(
+                            content = { Text(stringResource(R.string.find_buds)) },
+                            onClick = { finding = true }
+                        )
+                        if (finding) FindDevice(device) { finding = false }
+                    }
+
                     if (connectionState == ConnectionState.CONNECTED) {
                         when (deviceState) {
                             is AppleState -> {
                                 val deviceState = deviceState as AppleState
                                 val deviceMetadata = deviceMetadata as AppleMetadata
 
-                                val listeningModeCapability = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities.contains(BaseCapability.LISTENING_MODE)
-                                val conversationAwarenessCapability = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities.contains(BaseCapability.CONVERSATION_AWARENESS)
-                                val hrmCapability = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities.contains(BaseCapability.HRM)
+                                val capabilities = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities
+                                val listeningModeCapability = BaseCapability.LISTENING_MODE in capabilities
+                                val conversationAwarenessCapability = BaseCapability.CONVERSATION_AWARENESS in capabilities
+                                val hrmCapability = BaseCapability.HRM in capabilities
 
-                                if (conversationAwarenessCapability || hrmCapability) {
+                                if (listeningModeCapability || conversationAwarenessCapability || hrmCapability) {
                                     StyledList {
                                         if (listeningModeCapability) {
                                             styledListItem(
                                                 content = {
                                                     NoiseControlSettings(
                                                         modifier = Modifier.padding(vertical = 8.dp).height(64.dp),
-                                                        showOffListeningMode = deviceState.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.get(0) == 1.toByte(),
-                                                        noiseControlModeValue = deviceState.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.get(0)?.toInt() ?: 2,
+                                                        showAdaptive = BaseCapability.ADAPTIVE_AUDIO in capabilities,
+                                                        showOffListeningMode = deviceState.showsOff(deviceMetadata.model),
+                                                        noiseControlModeValue = deviceState.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.firstOrNull()?.toInt() ?: 2,
                                                         onNoiseControlModeChanged = { newMode ->
                                                             CoroutineScope(Dispatchers.IO).launch {
                                                                 (device as AppleDevice).setControlCommand(

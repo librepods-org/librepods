@@ -19,6 +19,18 @@
 package me.kavishdevar.librepods.presentation.screens.apple
 
 import android.annotation.SuppressLint
+import android.companion.AssociationInfo
+import android.companion.AssociationRequest
+import android.companion.BluetoothDeviceFilter
+import android.companion.CompanionDeviceManager
+import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -88,6 +101,7 @@ import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.utils.LocalDebugMode
 import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
+import me.kavishdevar.librepods.services.showsOff
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -129,6 +143,7 @@ fun AppleSettingsRoute(
 
 //            onAutomaticConnectionChanged = viewModel::setAutomaticConnectionEnabled,
         disconnect = viewModel::disconnect,
+        deviceAddress = viewModel.deviceAddress,
 
         navigateBack = navigateBack,
         navigateToRename = navigateToRename,
@@ -169,6 +184,7 @@ fun AppleSettingsScreen(
 //    onAutomaticConnectionChanged: (Boolean) -> Unit,
 
     disconnect: () -> Unit,
+    deviceAddress: String? = null,
 
     navigateBack: (() -> Unit)?,
     navigateToRename: () -> Unit,
@@ -290,8 +306,8 @@ fun AppleSettingsScreen(
                 }
                 item(key = "listening_mode") {
                     NoiseControlSettings(
-                        modifier = Modifier.height(100.dp),
-                        showOffListeningMode = state.controlStates[ControlCommandIdentifier.ALLOW_OFF_OPTION]?.getOrNull(0)?.toInt() == 1,
+                        showAdaptive = BaseCapability.ADAPTIVE_AUDIO in baseCapabilities,
+                        showOffListeningMode = state.showsOff(metadata.model),
                         noiseControlModeValue = state.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.getOrNull(0)?.toInt() ?: 3,
                         onNoiseControlModeChanged = {
                             setControlCommandInt(
@@ -583,6 +599,11 @@ fun AppleSettingsScreen(
                 )
             }
 
+            if (deviceAddress != null) {
+                item(key = "audio_details") {
+                    BluetoothDetails(deviceAddress, BaseCapability.LISTENING_MODE in baseCapabilities)
+                }
+            }
             item(key = "spacer_about") { Spacer(modifier = Modifier.height(32.dp)) }
             item(key = "about") {
                 AboutCard(
@@ -595,6 +616,9 @@ fun AppleSettingsScreen(
             }
 
             item(key = "spacer_disconnect") { Spacer(modifier = Modifier.height(28.dp)) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN && deviceAddress != null) {
+                item(key = "bluetooth_control") { BluetoothControlButton(deviceAddress) }
+            }
             item(key = "disconnect_button") {
                 StyledButton(
                     onClick = disconnect,
@@ -717,5 +741,59 @@ fun AppleSettingsScreenPreviewMaterial() {
             navigateToOverlaySettings = {},
             navigateToProxConnectSettings = {}
         )
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
+@Composable
+private fun BluetoothControlButton(address: String) {
+    val context = LocalContext.current
+    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)) return
+    val manager = context.getSystemService(CompanionDeviceManager::class.java) ?: return
+    fun associated() = manager.myAssociations.any { it.deviceMacAddress?.toString().equals(address, true) }
+
+    var enabled by remember(address) { mutableStateOf(associated()) }
+    var pending by remember(address) { mutableStateOf(false) }
+    val confirm = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        enabled = associated()
+        pending = false
+    }
+
+    fun failed() {
+        pending = false
+        Toast.makeText(context, R.string.bluetooth_control_failed, Toast.LENGTH_SHORT).show()
+    }
+
+    StyledButton(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        enabled = !enabled && !pending,
+        isInteractive = false,
+        onClick = {
+            pending = true
+            // Restrict Android's chooser to the already paired accessory on this screen.
+            val request = AssociationRequest.Builder()
+                .addDeviceFilter(BluetoothDeviceFilter.Builder().setAddress(address).build())
+                .setSingleDevice(true)
+                .build()
+            val callback = object : CompanionDeviceManager.Callback() {
+                override fun onAssociationPending(intentSender: IntentSender) {
+                    confirm.launch(IntentSenderRequest.Builder(intentSender).build())
+                }
+
+                override fun onAssociationCreated(associationInfo: AssociationInfo) {
+                    enabled = associated()
+                    pending = false
+                }
+
+                override fun onFailure(errorMessage: CharSequence?) = failed()
+            }
+            try {
+                manager.associate(request, context.mainExecutor, callback)
+            } catch (e: SecurityException) {
+                failed()
+            }
+        }
+    ) {
+        Text(stringResource(if (enabled) R.string.bluetooth_control_enabled else R.string.allow_bluetooth_control))
     }
 }

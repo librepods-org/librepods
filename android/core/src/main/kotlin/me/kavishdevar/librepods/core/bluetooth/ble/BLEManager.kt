@@ -213,7 +213,7 @@ class BLEManager(
 
         val deviceMac = resolveDeviceMac(macAddress)
         if (deviceMac != null) {
-            handleResolvedAppleBudsAdvertisement(deviceMac, manufacturerData)
+            handleResolvedAppleBudsAdvertisement(deviceMac, manufacturerData, result)
             return
         }
 
@@ -250,7 +250,7 @@ class BLEManager(
     @Suppress("unused", "UnusedVariable")
     private fun handleResolvedAppleBudsAdvertisement(
         publicMac: MacAddress,
-        data: ByteArray
+        data: ByteArray, result: ScanResult
     ) {
         lastSeenMap[publicMac] = System.currentTimeMillis()
         val encrypted = data.copyOfRange(data.size - 16, data.size)
@@ -314,6 +314,11 @@ class BLEManager(
         val lidOpen = ((lid shr 3) and 0x01) == 0 && caseCanBeOpen
 
         val device = (getDevices()[publicMac] as? AppleDevice)
+        if (device != null && device.signal.subscriptionCount.value > 0) {
+            device.signal.value = me.kavishdevar.librepods.core.devices.NearbySignal.sample(
+                device.signal.value, result.rssi, result.timestampNanos, SystemClock.elapsedRealtimeNanos()
+            )
+        }
 
         if (device != null) {
             val previousState = device.state.value

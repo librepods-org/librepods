@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import me.kavishdevar.librepods.privileged.PrivilegedClient
 import me.kavishdevar.librepods.billing.BillingManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
@@ -73,6 +75,7 @@ class AppleViewModel(
     val billingManager = BillingManager
 
     val events = device.events
+    val deviceAddress = device.macAddress.value
 
     private var attObserveJob: Job? = null
 
@@ -139,7 +142,9 @@ class AppleViewModel(
         )
     )
 
-    fun disconnect() = device.disconnect()
+    fun disconnect() {
+        viewModelScope.launch(Dispatchers.IO) { PrivilegedClient.manualConnection(device, false) }
+    }
     fun recordings(): List<Recording> = recordingRepository.recordings()
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: ByteArray): Boolean =

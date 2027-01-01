@@ -3,4 +3,9 @@
   <style name="Widget.LibrePods.AppWidget.Container" parent="android:Widget"></style>
 
   <style name="Widget.LibrePods.AppWidget.InnerView" parent="android:Widget"></style>
+
+  <!-- The launcher inflates framework ImageViews for RemoteViews. -->
+  <style name="Widget.LibrePods.AppWidget.Icon" parent="">
+    <item name="android:tint">@color/white</item>
+  </style>
 </resources>
