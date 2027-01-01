@@ -63,7 +63,9 @@ class BLEManager(
 
     private var flushJob: Job? = null
 
-    private val lastSeenMap = mutableMapOf<MacAddress, Long>()
+    fun lastSeenAt(mac: MacAddress): Long = lastSeenMap[mac] ?: 0L
+
+    private val lastSeenMap = java.util.concurrent.ConcurrentHashMap<MacAddress, Long>()
     private var connectionTimeoutJob: Job? = null
 
     init {
@@ -76,7 +78,7 @@ class BLEManager(
         connectionTimeoutJob = scope.launch {
             while (isActive) {
                 delay(timeoutDuration / 2)
-                val currentTime = System.currentTimeMillis()
+                val currentTime = SystemClock.elapsedRealtime()
 
                 getDevices().values.forEach { device ->
                     val lastSeen = lastSeenMap[device.macAddress] ?: 0L
@@ -252,7 +254,7 @@ class BLEManager(
         publicMac: MacAddress,
         data: ByteArray
     ) {
-        lastSeenMap[publicMac] = System.currentTimeMillis()
+        lastSeenMap[publicMac] = SystemClock.elapsedRealtime()
         val encrypted = data.copyOfRange(data.size - 16, data.size)
 
         val plaintext = try {

@@ -499,6 +499,15 @@ fun DeviceListScreen(
                         orientation = StyledListItemOrientation.Vertical
                     )
 
+                    if (device is AppleDevice) {
+                        var finding by remember(device) { mutableStateOf(false) }
+                        StyledListItem(
+                            content = { Text(stringResource(R.string.last_seen)) },
+                            onClick = { finding = true }
+                        )
+                        if (finding) LastSeenDialog(device) { finding = false }
+                    }
+
                     if (connectionState == ConnectionState.CONNECTED) {
                         when (deviceState) {
                             is AppleState -> {
