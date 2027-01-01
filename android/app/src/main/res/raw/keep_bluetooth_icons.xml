@@ -1,0 +1,2 @@
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/img_airpods_*_left,@drawable/img_airpods_*_right" />

@@ -1,39 +1,15 @@
 plugins {
-    alias(libs.plugins.android.application)
+    kotlin("jvm")
 }
 
-android {
-    namespace = "me.kavishdevar.librepods.privileged"
-
-    compileSdk {
-        version = release(37)
-    }
-
-    defaultConfig {
-        minSdk = 33
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
-    }
-
-    lint {
-        checkDependencies = false
-        checkGeneratedSources = false
-    }
-
-    buildTypes {
-        debug {
-            isMinifyEnabled = false
-        }
-        release {
-            isMinifyEnabled = false
-        }
-    }
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
 }
+
+kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.protobuf.kotlin)
+    // Only the shell process uses system APIs. Keep AOSP off the app's runtime classpath.
+    compileOnly(libs.android.framework)
 }
