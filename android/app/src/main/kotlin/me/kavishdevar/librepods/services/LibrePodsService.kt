@@ -43,6 +43,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -50,9 +54,13 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.EldDecoder
 import me.kavishdevar.librepods.audio.WavWriter
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.bluetooth.ble.BLEManager
+import me.kavishdevar.librepods.core.data.StemAction
+import me.kavishdevar.librepods.core.data.StemPressBud
+import me.kavishdevar.librepods.core.data.StemPressType
 import me.kavishdevar.librepods.core.data.apple.AccessoryState
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
@@ -72,6 +80,7 @@ import me.kavishdevar.librepods.core.devices.hasSameState
 import me.kavishdevar.librepods.core.utils.redactMac
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
+import me.kavishdevar.librepods.presentation.activities.AssistantActivity
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
@@ -564,6 +573,7 @@ class LibrePodsService: Service() {
                 observeAppleMetadata(device)
                 serviceCoroutineScope.launch { syncBluetoothMetadata(device) }
                 observeAppleMicrophoneFrames(device)
+                observeLongPress(device)
             }
         }
 
@@ -596,6 +606,52 @@ class LibrePodsService: Service() {
                 }
 
                 previousConnectionState = state
+            }
+        }
+    }
+
+    private fun observeLongPress(device: AppleDevice) = serviceCoroutineScope.launch {
+        combine(device.connectionState, device.settings, appDataRepository.state) { state, settings, app ->
+            state == ConnectionState.CONNECTED && app.isPremium &&
+                (settings.leftLongPressAction == StemAction.DIGITAL_ASSISTANT ||
+                    settings.rightLongPressAction == StemAction.DIGITAL_ASSISTANT)
+        }.distinctUntilChanged().collectLatest { enabled ->
+            if (!enabled) return@collectLatest
+            val command = ControlCommandIdentifier.RAW_GESTURES_CONFIG
+            val controls = device.state.first {
+                ControlCommandIdentifier.LISTENING_MODE in it.controlStates
+            }.controlStates
+            // The cached mask can outlive the Bluetooth session. Re-arm long press on every connection.
+            val otherGestures = (controls[command]?.firstOrNull()?.toInt() ?: 0) and 0x08.inv()
+            if (!device.setControlCommand(command, otherGestures or 0x08)) return@collectLatest
+            try {
+                device.events.collect { event ->
+                    if (event !is AppleEvent.StemPress || event.pressType != StemPressType.LONG_PRESS) return@collect
+                    val settings = device.settings.value
+                    val action = if (event.bud == StemPressBud.LEFT) settings.leftLongPressAction else settings.rightLongPressAction
+                    if (action == StemAction.DIGITAL_ASSISTANT) {
+                        val intent = Intent(this@LibrePodsService, AssistantActivity::class.java)
+                        try {
+                            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (e: SecurityException) {
+                            Log.w(TAG, "Assistant launch denied", e)
+                        }
+                    } else {
+                        // Raw long press is shared by both buds. Keep the other bud's listening modes.
+                        val modes = device.listeningModes() ?: return@collect
+                        val selected = device.state.value.controlStates[ControlCommandIdentifier.LISTENING_MODE_CONFIGS]
+                            ?.firstOrNull()?.toInt()
+                        val available = modes.available.filter { selected == null || selected and (1 shl (it - 1)) != 0 }
+                        if (available.size < 2) return@collect
+                        val next = available[(available.indexOf(modes.current) + 1) % available.size]
+                        device.setControlCommand(ControlCommandIdentifier.LISTENING_MODE, next)
+                    }
+                }
+            } finally {
+                if (device.connectionState.value == ConnectionState.CONNECTED) {
+                    val mask = device.state.value.controlStates[command]?.firstOrNull()?.toInt() ?: otherGestures
+                    device.setControlCommand(command, mask and 0x08.inv())
+                }
             }
         }
     }
