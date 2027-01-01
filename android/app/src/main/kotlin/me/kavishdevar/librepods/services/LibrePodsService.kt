@@ -123,6 +123,8 @@ class LibrePodsService: Service() {
     }
 
 
+    private val separation by lazy { SeparationAlerts(this, serviceCoroutineScope) }
+
     private val bleManager by lazy {
         BLEManager(
             context = this,
@@ -444,10 +446,13 @@ class LibrePodsService: Service() {
                 BluetoothDevice::class.java
             )
             val action = intent.action
+            if (action == android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED &&
+                intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1) == android.bluetooth.BluetoothAdapter.STATE_TURNING_OFF) separation.reset()
 
             if (bluetoothDevice != null) {
                 when (action) {
                     BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        separation.reconnect(MacAddress(bluetoothDevice.address))
                         if (bluetoothDevice.uuids == null) {
                             bluetoothDevice.fetchUuidsWithSdp()
                         } else {
@@ -455,11 +460,20 @@ class LibrePodsService: Service() {
                         }
                     }
 
-                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> onDeviceDisconnected(
-                        MacAddress(
-                            bluetoothDevice.address
-                        )
-                    )
+                    BluetoothDevice.ACTION_ACL_DISCONNECT_REQUESTED ->
+                        separation.disconnectRequested(MacAddress(bluetoothDevice.address))
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                        val mac = MacAddress(bluetoothDevice.address)
+                        val device = devices.value[mac] as? AppleDevice
+                        if (device != null && intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, -1) == BluetoothDevice.TRANSPORT_BREDR) {
+                            separation.lost(device) { lostAt ->
+                                devices.value[mac] === device && me.kavishdevar.librepods.AlertPolicy.stillAway(
+                                    lostAt, bleManager.lastSeenAt(mac), device.connectionState.value != ConnectionState.DISCONNECTED,
+                                    device.bluetoothAdapter.isEnabled)
+                            }
+                        }
+                        onDeviceDisconnected(mac)
+                    }
 
                     BluetoothDevice.ACTION_UUID -> onDeviceConnected(bluetoothDevice)
                 }
@@ -470,6 +484,8 @@ class LibrePodsService: Service() {
     fun registerBluetoothReceivers() {
         val intentFilter = IntentFilter().apply {
             addAction("android.bluetooth.device.action.ACL_CONNECTED")
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECT_REQUESTED)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction("android.bluetooth.device.action.ACL_DISCONNECTED")
             addAction("android.bluetooth.device.action.UUID")
         }
