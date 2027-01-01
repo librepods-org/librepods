@@ -3,6 +3,9 @@ package me.kavishdevar.librepods.privileged
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
@@ -35,7 +38,12 @@ class BluetoothProvider : ContentProvider() {
         return openPipeHelper<Unit>(uri, "image/png", null, null) { pipe, _, _, _, _ ->
             try {
                 ParcelFileDescriptor.AutoCloseOutputStream(pipe).use { output ->
-                    context.resources.openRawResource(id).use { it.copyTo(output) }
+                    // Settings stretches each icon to a square. Keep the product proportions.
+                    val image = BitmapFactory.decodeResource(context.resources, id) ?: return@use
+                    val size = maxOf(image.width, image.height)
+                    val icon = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                    Canvas(icon).drawBitmap(image, (size - image.width) / 2f, (size - image.height) / 2f, null)
+                    icon.compress(Bitmap.CompressFormat.PNG, 100, output)
                 }
             } catch (_: IOException) {
                 // Settings may close the pipe as soon as the user leaves the screen.
