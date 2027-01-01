@@ -31,6 +31,7 @@ import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.core.devices.DeviceComponentState
 import me.kavishdevar.librepods.core.devices.format
 import me.kavishdevar.librepods.core.devices.hasSameState
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.milliseconds
@@ -61,14 +62,10 @@ class BLEManager(
     private val caseAddressByPublicMac = mutableMapOf<MacAddress, MutableSet<MacAddress>>()
     private val rejectedRandomMac = mutableSetOf<MacAddress>()
 
-    private var flushJob: Job? = null
-
-    private val lastSeenMap = mutableMapOf<MacAddress, Long>()
+    private val lastSeenMap = ConcurrentHashMap<MacAddress, Long>()
     private var connectionTimeoutJob: Job? = null
-
-    init {
-        startTimeoutChecker()
-    }
+    private var flushJob: Job? = null
+    private var retryJob: Job? = null
 
     private val timeoutDuration = 5.seconds
 
@@ -76,7 +73,7 @@ class BLEManager(
         connectionTimeoutJob = scope.launch {
             while (isActive) {
                 delay(timeoutDuration / 2)
-                val currentTime = System.currentTimeMillis()
+                val currentTime = SystemClock.elapsedRealtime()
 
                 getDevices().values.forEach { device ->
                     val lastSeen = lastSeenMap[device.macAddress] ?: 0L
@@ -98,17 +95,45 @@ class BLEManager(
         }
     }
 
-    private val scanCallback = object : ScanCallback() {
+    @Volatile private var scanCallback: ScanCallback? = null
+
+    private inner class Callback(private val canRetry: Boolean) : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            processScanResult(result)
+            if (scanCallback === this) processScanResult(result)
         }
 
         override fun onBatchScanResults(results: List<ScanResult?>?) {
-            results?.filterNotNull()?.forEach { processScanResult(it) }
+            results?.forEach { if (it != null && scanCallback === this) processScanResult(it) }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            synchronized(this@BLEManager) {
+                if (scanCallback !== this) return
+                Log.w(TAG, "BLE scan failed: $errorCode")
+                scanCallback = null
+                flushJob?.cancel()
+                if (canRetry && errorCode != SCAN_FAILED_FEATURE_UNSUPPORTED) retryScan()
+            }
         }
     }
 
+    @Synchronized
     fun start() {
+        if (connectionTimeoutJob?.isActive != true) startTimeoutChecker()
+        if (scanCallback == null && retryJob?.isActive != true) startScan()
+    }
+
+    private fun retryScan() {
+        // Allow one retry after the scanner throttle window, even if the failure is asynchronous.
+        retryJob = scope.launch {
+            delay(30.seconds)
+            synchronized(this@BLEManager) {
+                if (isActive) startScan(canRetry = false)
+            }
+        }
+    }
+
+    private fun startScan(canRetry: Boolean = true) {
         val bleScanner = bluetoothAdapter?.bluetoothLeScanner
         if (bleScanner == null) {
             Log.w(TAG, "error starting BLE scanner: not available")
@@ -120,7 +145,7 @@ class BLEManager(
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            .setReportDelay(reportDelay)
+            .setReportDelay(reportDelay.coerceAtLeast(0))
             .build()
 
         val budsFilter = ScanFilter.Builder()
@@ -139,25 +164,29 @@ class BLEManager(
             )
             .build()
 
+        val callback = Callback(canRetry)
+        scanCallback = callback
         try {
-            bleScanner.startScan(listOf(budsFilter, chargingCaseFilter), scanSettings, scanCallback)
+            bleScanner.startScan(listOf(budsFilter, chargingCaseFilter), scanSettings, callback)
             Log.i(TAG, "started BLE scan: mode=${scanMode}, delay=${reportDelay}")
         } catch (e: Exception) {
-            if (e.message?.contains("too frequently") == true) {
-                scope.launch {
-                    delay(5.seconds)
-                    start()
-                }
+            if (scanCallback !== callback) return
+            scanCallback = null
+            if (canRetry && e.message?.contains("too frequently") == true) {
+                retryScan()
             } else {
                 Log.e(TAG, "error starting BLE scan", e)
             }
+            return
         }
 
+        if (reportDelay <= 0 || scanCallback !== callback) return
+        val interval = reportDelay.milliseconds
         flushJob = scope.launch {
             while (isActive) {
-                delay(reportDelay.milliseconds)
+                delay(interval)
                 try {
-                    bleScanner.flushPendingScanResults(scanCallback)
+                    bleScanner.flushPendingScanResults(callback)
                 } catch (e: Exception) {
                     Log.e(TAG, "error flushing pending scan results", e)
                 }
@@ -165,12 +194,20 @@ class BLEManager(
         }
     }
 
+    @Synchronized
     fun stop() {
-        flushJob?.cancel()
         connectionTimeoutJob?.cancel()
+        stopScan()
+    }
+
+    private fun stopScan() {
+        retryJob?.cancel()
+        flushJob?.cancel()
+        val callback = scanCallback ?: return
+        scanCallback = null
         val bleScanner = bluetoothAdapter?.bluetoothLeScanner ?: return
         try {
-            bleScanner.stopScan(scanCallback)
+            bleScanner.stopScan(callback)
             Log.i(TAG, "stopped BLE scan")
         } catch (e: Exception) {
             Log.e(TAG, "error stopping BLE scan", e)
@@ -187,16 +224,15 @@ class BLEManager(
         rejectedRandomMac.clear()
     }
 
-    fun updateScanMode(scanMode: Int) {
-        stop()
+    @Synchronized
+    fun updateScanSettings(scanMode: Int, reportDelay: Long) {
+        if (this.scanMode == scanMode && this.reportDelay == reportDelay) return
         this.scanMode = scanMode
-        start()
-    }
-
-    fun updateReportDelay(reportDelay: Long) {
-        stop()
         this.reportDelay = reportDelay
-        start()
+
+        if (connectionTimeoutJob?.isActive != true) return
+        stopScan()
+        startScan()
     }
 
     private fun processScanResult(result: ScanResult) {
@@ -252,7 +288,7 @@ class BLEManager(
         publicMac: MacAddress,
         data: ByteArray
     ) {
-        lastSeenMap[publicMac] = System.currentTimeMillis()
+        lastSeenMap[publicMac] = SystemClock.elapsedRealtime()
         val encrypted = data.copyOfRange(data.size - 16, data.size)
 
         val plaintext = try {

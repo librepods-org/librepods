@@ -8,9 +8,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.appwidget.AppWidgetManager
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
-import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -71,7 +71,6 @@ import me.kavishdevar.librepods.core.devices.format
 import me.kavishdevar.librepods.core.devices.hasSameState
 import me.kavishdevar.librepods.core.utils.redactMac
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
-import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
@@ -124,12 +123,13 @@ class LibrePodsService: Service() {
 
 
     private val bleManager by lazy {
+        val settings = appDataRepository.settings.value
         BLEManager(
             context = this,
             scope = serviceCoroutineScope,
 
-            scanMode = ScanSettings.SCAN_MODE_BALANCED,
-            reportDelay = 500L,
+            scanMode = settings.bleScanMode,
+            reportDelay = settings.bleReportDelay,
 
             getDevices = { devices.value },
 
@@ -417,10 +417,12 @@ class LibrePodsService: Service() {
     }
 
     private fun loadDevices() {
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
         val bluetoothAdapter = getSystemService(BluetoothManager::class.java).adapter
         val bondedDevices = bluetoothAdapter.bondedDevices
 
         bondedDevices.forEach { bluetoothDevice ->
+            if (MacAddress(bluetoothDevice.address) in devices.value) return@forEach
             val device = createDevice(bluetoothDevice)
             if (device != null) {
                 val notificationManager = getSystemService(NotificationManager::class.java)
@@ -444,6 +446,16 @@ class LibrePodsService: Service() {
                 BluetoothDevice::class.java
             )
             val action = intent.action
+            if (action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                    BluetoothAdapter.STATE_OFF -> bleManager.stop()
+                    BluetoothAdapter.STATE_ON -> {
+                        loadDevices()
+                        bleManager.start()
+                    }
+                }
+                return
+            }
 
             if (bluetoothDevice != null) {
                 when (action) {
@@ -469,6 +481,7 @@ class LibrePodsService: Service() {
 
     fun registerBluetoothReceivers() {
         val intentFilter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction("android.bluetooth.device.action.ACL_CONNECTED")
             addAction("android.bluetooth.device.action.ACL_DISCONNECTED")
             addAction("android.bluetooth.device.action.UUID")
@@ -596,19 +609,10 @@ class LibrePodsService: Service() {
     }
 
     fun observeAppSettings(): Job {
-        var oldAppSettings: AppSettingsEntity = appDataRepository.settings.value
-
         return serviceCoroutineScope.launch {
             appDataRepository.settings.collect { settings ->
-                if (oldAppSettings.bleReportDelay != settings.bleReportDelay) {
-                    bleManager.updateReportDelay(settings.bleReportDelay)
-                }
-                if (oldAppSettings.bleScanMode != settings.bleScanMode) {
-                    bleManager.updateScanMode(settings.bleScanMode)
-                }
-
+                bleManager.updateScanSettings(settings.bleScanMode, settings.bleReportDelay)
                 islandWindow.updateSettings(settings)
-                oldAppSettings = settings
             }
         }
     }
