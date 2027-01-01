@@ -43,6 +43,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -50,9 +54,13 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.EldDecoder
 import me.kavishdevar.librepods.audio.WavWriter
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.bluetooth.ble.BLEManager
+import me.kavishdevar.librepods.core.data.StemAction
+import me.kavishdevar.librepods.core.data.StemPressBud
+import me.kavishdevar.librepods.core.data.StemPressType
 import me.kavishdevar.librepods.core.data.apple.AccessoryState
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
@@ -72,6 +80,7 @@ import me.kavishdevar.librepods.core.devices.hasSameState
 import me.kavishdevar.librepods.core.utils.redactMac
 import me.kavishdevar.librepods.data.app.LibrePodsIntents
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
+import me.kavishdevar.librepods.presentation.activities.AssistantActivity
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
@@ -79,6 +88,8 @@ import me.kavishdevar.librepods.presentation.overlays.ProximityCardWindow
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.utils.MediaController
 import me.kavishdevar.librepods.utils.calculateLevel
+import me.kavishdevar.librepods.privileged.PrivilegedClient
+import me.kavishdevar.librepods.privileged.syncBluetoothMetadata
 import java.time.ZoneOffset
 import kotlin.collections.getOrNull
 import kotlin.time.Duration
@@ -266,6 +277,7 @@ class LibrePodsService: Service() {
     override fun onCreate() {
         super.onCreate()
 
+        PrivilegedClient.start(this)
         observeAppSettings()
 
         registerBluetoothReceivers()
@@ -342,6 +354,7 @@ class LibrePodsService: Service() {
     override fun onDestroy() {
         unregisterBluetoothReceivers()
         bleManager.stop()
+        PrivilegedClient.stop()
         serviceCoroutineScope.cancel("Service stopped")
         super.onDestroy()
     }
@@ -558,7 +571,9 @@ class LibrePodsService: Service() {
                 observeAppleState(device)
                 observeAppleSettings(device)
                 observeAppleMetadata(device)
+                serviceCoroutineScope.launch { syncBluetoothMetadata(device) }
                 observeAppleMicrophoneFrames(device)
+                observeLongPress(device)
             }
         }
 
@@ -591,6 +606,64 @@ class LibrePodsService: Service() {
                 }
 
                 previousConnectionState = state
+            }
+        }
+    }
+
+    private fun observeLongPress(device: AppleDevice) = serviceCoroutineScope.launch {
+        combine(device.connectionState, device.settings, appDataRepository.state) { state, settings, app ->
+            state == ConnectionState.CONNECTED && app.isPremium &&
+                (settings.leftLongPressAction == StemAction.DIGITAL_ASSISTANT ||
+                    settings.rightLongPressAction == StemAction.DIGITAL_ASSISTANT)
+        }.distinctUntilChanged().collectLatest { enabled ->
+            if (!enabled) return@collectLatest
+            val command = ControlCommandIdentifier.RAW_GESTURES_CONFIG
+            val controls = device.state.first {
+                ControlCommandIdentifier.LISTENING_MODE in it.controlStates
+            }.controlStates
+            // The cached mask can outlive the Bluetooth session. Re-arm long press on every connection.
+            val otherGestures = (controls[command]?.firstOrNull()?.toInt() ?: 0) and 0x08.inv()
+            if (!device.setControlCommand(command, otherGestures or 0x08)) return@collectLatest
+            try {
+                device.events.collect { event ->
+                    if (event !is AppleEvent.StemPress || event.pressType != StemPressType.LONG_PRESS) return@collect
+                    val settings = device.settings.value
+                    val action = if (event.bud == StemPressBud.LEFT) settings.leftLongPressAction else settings.rightLongPressAction
+                    if (action == StemAction.DIGITAL_ASSISTANT) {
+                        if (getSharedPreferences("camera_stem", MODE_PRIVATE).getBoolean(device.macAddress.value, false)) {
+                            val remote = PrivilegedClient.service.value
+                            if (remote != null && kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                try {
+                                    remote.cameraShutter()
+                                } catch (_: android.os.RemoteException) {
+                                    true
+                                } catch (_: RuntimeException) {
+                                    true
+                                }
+                            }) return@collect
+                        }
+                        val intent = Intent(this@LibrePodsService, AssistantActivity::class.java)
+                        try {
+                            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (e: SecurityException) {
+                            Log.w(TAG, "Assistant launch denied", e)
+                        }
+                    } else {
+                        // Raw long press is shared by both buds. Keep the other bud's listening modes.
+                        val modes = device.listeningModes() ?: return@collect
+                        val selected = device.state.value.controlStates[ControlCommandIdentifier.LISTENING_MODE_CONFIGS]
+                            ?.firstOrNull()?.toInt()
+                        val available = modes.available.filter { selected == null || selected and (1 shl (it - 1)) != 0 }
+                        if (available.size < 2) return@collect
+                        val next = available[(available.indexOf(modes.current) + 1) % available.size]
+                        device.setControlCommand(ControlCommandIdentifier.LISTENING_MODE, next)
+                    }
+                }
+            } finally {
+                if (device.connectionState.value == ConnectionState.CONNECTED) {
+                    val mask = device.state.value.controlStates[command]?.firstOrNull()?.toInt() ?: otherGestures
+                    device.setControlCommand(command, mask and 0x08.inv())
+                }
             }
         }
     }
@@ -720,48 +793,6 @@ class LibrePodsService: Service() {
                         if (proximityCardWindow.isVisible) proximityCardWindow.updateBatteries(state.battery)
 
                         updateDeviceNotification(device = device)
-
-                        // TODO:Shizuku
-                        /* Log.d(TAG, "updating bluetooth metadata")
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_CASE_BATTERY,
-                            state.battery.find { it.component == BatteryComponent.CASE }?.level.toString()
-                                .toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_CASE_CHARGING,
-                            (if (state.battery.find { it.component == BatteryComponent.CASE }?.status == BatteryStatus.CHARGING
-                                || state.battery.find { it.component == BatteryComponent.CASE }?.status == BatteryStatus.OPTIMIZED_CHARGING
-                            ) "1" else "0").toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_LEFT_BATTERY,
-                            state.battery.find { it.component == BatteryComponent.LEFT }?.level.toString()
-                                .toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_LEFT_CHARGING,
-                            (if (state.battery.find { it.component == BatteryComponent.LEFT }?.status == BatteryStatus.CHARGING
-                                || state.battery.find { it.component == BatteryComponent.LEFT }?.status == BatteryStatus.OPTIMIZED_CHARGING
-                            ) "1" else "0").toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_BATTERY,
-                            state.battery.find { it.component == BatteryComponent.RIGHT }?.level.toString()
-                                .toByteArray()
-                        )
-                        shizuku.setMetadata(
-                            device.macAddress.value,
-                            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_CHARGING,
-                            (if (state.battery.find { it.component == BatteryComponent.RIGHT }?.status == BatteryStatus.CHARGING
-                                || state.battery.find { it.component == BatteryComponent.RIGHT }?.status == BatteryStatus.OPTIMIZED_CHARGING
-                            ) "1" else "0").toByteArray()
-                        ) */
                     }
 
                     state.componentState != previousState.componentState -> {
@@ -918,8 +949,6 @@ class LibrePodsService: Service() {
                     Log.d(TAG, "metadata: $metadata")
 
                     appleRepository.saveMetadata(device.macAddress, metadata)
-
-                    setAppleBluetoothMetadata(device)
 
                     val notificationManager = getSystemService(NotificationManager::class.java)
                     val channel =
@@ -1439,71 +1468,6 @@ class LibrePodsService: Service() {
                 Log.d(TAG, "U SDK Extension <7")
             }
         }
-    }
-
-    // TODO: Shizuku
-    private fun setAppleBluetoothMetadata(
-        @Suppress("unused") device: AppleDevice
-    ) {
-        /* val macAddress = device.macAddress.value
-        val metadata = device.metadata.value
-        val spec = AirPodsSpecs.getSpec(metadata.model)
-
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_MAIN_ICON,
-            resToUri(spec.primaryImageRes).toString().toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress, BluetoothMetadata.METADATA_MODEL_NAME, metadata.modelNumber.toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_DEVICE_TYPE,
-            BluetoothMetadata.DEVICE_TYPE_UNTETHERED_HEADSET.toByteArray()
-        )
-        spec.caseImageRes?.let {
-            shizuku.setMetadata(
-                macAddress,
-                BluetoothMetadata.METADATA_UNTETHERED_CASE_ICON,
-                resToUri(it).toString().toByteArray()
-            )
-        }
-//        shizuku.setMetadata(
-//            macAddress,
-//            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_ICON,
-//            resToUri(spec.components.find { it.type == DeviceComponent.RIGHT }.imageRes).toString().toByteArray()
-//        )
-//        shizuku.setMetadata(
-//            macAddress,
-//            BluetoothMetadata.METADATA_UNTETHERED_LEFT_ICON,
-//            resToUri(spec.components.find { it.type == DeviceComponent.LEFT }.imageRes).toString().toByteArray()
-//        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_MANUFACTURER_NAME,
-            metadata.manufacturer.toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress, BluetoothMetadata.METADATA_COMPANION_APP, "me.kavishdevar.librepods".toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_UNTETHERED_CASE_LOW_BATTERY_THRESHOLD,
-            "20".toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_UNTETHERED_LEFT_LOW_BATTERY_THRESHOLD,
-            "20".toByteArray()
-        )
-        shizuku.setMetadata(
-            macAddress,
-            BluetoothMetadata.METADATA_UNTETHERED_RIGHT_LOW_BATTERY_THRESHOLD,
-            "20".toByteArray()
-        )
-        Log.d(TAG, "Metadata set for apple device ${device.macAddress.toRedactedString()}")
-     */
     }
 }
 

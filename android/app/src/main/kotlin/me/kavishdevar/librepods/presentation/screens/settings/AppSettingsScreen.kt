@@ -75,10 +75,12 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
+import me.kavishdevar.librepods.presentation.components.primitives.StyledToggle
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
+import me.kavishdevar.librepods.privileged.PrivilegedClient
 import me.kavishdevar.librepods.utils.XposedState
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -100,6 +102,7 @@ fun AppSettingsScreen(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val state by viewModel.uiState.collectAsState()
+    val bluetoothService by PrivilegedClient.service.collectAsState()
 
     val backdrop = rememberLayerBackdrop()
 
@@ -201,6 +204,19 @@ fun AppSettingsScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            StyledToggle(
+                label = stringResource(R.string.bluetooth_metadata),
+                description = stringResource(R.string.bluetooth_metadata_description),
+                checked = bluetoothService != null,
+                onCheckedChange = { enabled ->
+                    if (!PrivilegedClient.setEnabled(enabled)) {
+                        Toast.makeText(context, R.string.bluetooth_service_unavailable, Toast.LENGTH_LONG).show()
+                    }
+                }
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 
