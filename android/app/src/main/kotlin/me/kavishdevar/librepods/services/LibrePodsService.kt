@@ -88,6 +88,12 @@ private const val TAG = "LibrePodsService"
 
 @SuppressLint("MissingPermission")
 class LibrePodsService: Service() {
+    companion object {
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+    }
+
     inner class LocalBinder : Binder() {
         fun getService(): LibrePodsService = this@LibrePodsService
     }
@@ -265,6 +271,7 @@ class LibrePodsService: Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
 
         observeAppSettings()
 
@@ -301,6 +308,15 @@ class LibrePodsService: Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent != null) {
             when (intent.action) {
+                BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    val bluetoothDevice = intent.getParcelableExtra(
+                        BluetoothDevice.EXTRA_DEVICE,
+                        BluetoothDevice::class.java
+                    )
+                    if (bluetoothDevice != null) {
+                        handleAclConnected(bluetoothDevice)
+                    }
+                }
                 LibrePodsIntents.ACTION_CONNECT -> {
                     val macAddress = intent.getStringExtra(LibrePodsIntents.Extras.MAC_ADDRESS)?.let { MacAddress(it) }
                     val device = devices.value[macAddress]
@@ -336,10 +352,11 @@ class LibrePodsService: Service() {
             }
         }
 
-        return super.onStartCommand(intent, flags, startId)
+        return START_STICKY
     }
 
     override fun onDestroy() {
+        isRunning = false
         unregisterBluetoothReceivers()
         bleManager.stop()
         serviceCoroutineScope.cancel("Service stopped")
@@ -436,6 +453,14 @@ class LibrePodsService: Service() {
         }
     }
 
+    private fun handleAclConnected(bluetoothDevice: BluetoothDevice) {
+        if (bluetoothDevice.uuids == null) {
+            bluetoothDevice.fetchUuidsWithSdp()
+        } else {
+            onDeviceConnected(bluetoothDevice)
+        }
+    }
+
     private val bluetoothReceiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
         override fun onReceive(context: Context?, intent: Intent) {
@@ -447,13 +472,7 @@ class LibrePodsService: Service() {
 
             if (bluetoothDevice != null) {
                 when (action) {
-                    BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                        if (bluetoothDevice.uuids == null) {
-                            bluetoothDevice.fetchUuidsWithSdp()
-                        } else {
-                            onDeviceConnected(bluetoothDevice)
-                        }
-                    }
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> handleAclConnected(bluetoothDevice)
 
                     BluetoothDevice.ACTION_ACL_DISCONNECTED -> onDeviceDisconnected(
                         MacAddress(
