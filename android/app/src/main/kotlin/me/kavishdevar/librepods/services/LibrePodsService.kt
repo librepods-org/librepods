@@ -643,7 +643,7 @@ class LibrePodsService: Service() {
                     }
 
                     state.caseLidOpen != previousState.caseLidOpen -> {
-                        if (state.caseLidOpen) {
+                        if (state.caseLidOpen && deviceSettings.showBottomSheetPopup) {
                             if (appDataRepository.settings.value.proximityCardSettings.requireBothBudsInCase) {
                                 val leftInCase = state.componentState.find { it.component == DeviceComponent.LEFT }?.status == ComponentStatus.IN_CASE ||
                                     state.battery.find { it.component == BatteryComponent.LEFT }?.status == BatteryStatus.CHARGING ||
