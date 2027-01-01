@@ -355,7 +355,7 @@ fun AppleSettingsScreen(
                 }
             }
 
-            if (metadata.version3.isNotBlank() && metadata.version3.first().digitToInt() >= 8) {
+            if ((metadata.firmwareMajor ?: 0) >= 8) {
                 item(key = "spacer_recording") {
                     Spacer(modifier = Modifier.height(16.dp))
                 }
@@ -461,7 +461,7 @@ fun AppleSettingsScreen(
                     adaptiveVolumeCapability = adaptiveVolumeCapability,
                     conversationAwarenessCapability = conversationAwarenessCapability,
                     loudSoundReductionCapability = loudSoundReductionCapability,
-                    customEqCapability = metadata.version3.isNotBlank() && metadata.version3.first().digitToInt() >= 9,
+                    customEqCapability = (metadata.firmwareMajor ?: 0) >= 9,
                     adaptiveVolumeChecked = adaptiveVolumeChecked,
                     onAdaptiveVolumeCheckedChange = { checked ->
                         setControlCommandBoolean(
@@ -562,7 +562,7 @@ fun AppleSettingsScreen(
                 )
             }
 
-            if (baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION) && (metadata.version3.isNotBlank() && metadata.version3.first().digitToInt() >= 8)) {
+            if (baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION) && (metadata.firmwareMajor ?: 0) >= 8) {
                 item(key = "spacer_off_listening") { Spacer(modifier = Modifier.height(16.dp)) }
                 item(key = "off_listening") {
                     val id = ControlCommandIdentifier.ALLOW_OFF_OPTION

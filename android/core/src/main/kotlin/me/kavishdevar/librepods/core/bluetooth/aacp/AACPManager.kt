@@ -530,7 +530,7 @@ class AACPManager(private val device: AppleDevice) {
             }
 
             MessageOpcode.INFORMATION -> {
-                val informationPacket = InformationPacket.parse(packet)
+                val informationPacket = InformationPacket.parse(packet) ?: return
 
                 device.updateState {
                     it.copy(
