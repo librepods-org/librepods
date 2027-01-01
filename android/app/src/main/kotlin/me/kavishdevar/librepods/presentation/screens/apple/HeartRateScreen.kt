@@ -34,6 +34,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +77,7 @@ fun HeartRateRoute(
     val uiState by viewModel.uiState.collectAsState()
 
     HeartRateScreen(
+        address = viewModel.deviceAddress,
         uiState = uiState,
         navigateBack = navigateBack,
         startHr = viewModel::startHr,
@@ -86,6 +89,7 @@ fun HeartRateRoute(
 
 @Composable
 fun HeartRateScreen(
+    address: String,
     uiState: AppleUiState,
     navigateBack: (() -> Unit)?,
     startHr: () -> Unit,
@@ -267,6 +271,19 @@ fun HeartRateScreen(
                         )
                     }
                 }
+            }
+
+            WorkoutPanel(address, state.hrmState == BuddyState.ACTIVE)
+            // Only samples seen on this screen. No second health history.
+            var stats by remember { mutableStateOf(SessionStats()) }
+            LaunchedEffect(state.hrmState, state.currentHeartRate) {
+                if (state.hrmState == BuddyState.INACTIVE) stats = SessionStats()
+                else state.currentHeartRate?.let { stats = stats.add(it.timestamp.toEpochMilliseconds(), it.bpm) }
+            }
+            val workout by me.kavishdevar.librepods.services.Workouts.state.collectAsState()
+            if (stats.count > 0 && workout?.address != address) {
+                Text(stringResource(R.string.session_summary, stats.count, stats.low,
+                    (stats.sum / stats.count).toInt(), stats.high))
             }
 
             AnimatedVisibility(visible = !healthPermissions.status.isGranted) {

@@ -340,6 +340,7 @@ class LibrePodsService: Service() {
     }
 
     override fun onDestroy() {
+        Workouts.clear()
         unregisterBluetoothReceivers()
         bleManager.stop()
         serviceCoroutineScope.cancel("Service stopped")
@@ -571,6 +572,7 @@ class LibrePodsService: Service() {
         serviceCoroutineScope.launch {
             var previousConnectionState = ConnectionState.DISCONNECTED
             device.connectionState.collect { state ->
+                if (state != ConnectionState.CONNECTED) Workouts.pause(device.macAddress.value, true)
                 if (proximityCardWindow.isVisible) proximityCardWindow.updateConnectionState(state == ConnectionState.CONNECTED)
 
                 if (previousConnectionState == ConnectionState.DISCONNECTED && state == ConnectionState.AVAILABLE) {
@@ -618,6 +620,9 @@ class LibrePodsService: Service() {
             var previousState = device.state.value
 
             device.state.collect { state ->
+                if (state.hrmState != previousState.hrmState && state.hrmState == me.kavishdevar.librepods.core.data.apple.BuddyState.INACTIVE) {
+                    Workouts.pause(device.macAddress.value, true)
+                }
                 val deviceSettings = device.settings.value
 
                 if (state.aacpPackets != previousState.aacpPackets) {
@@ -846,6 +851,7 @@ class LibrePodsService: Service() {
 
                     state.currentHeartRate?.timestamp != previousState.currentHeartRate?.timestamp -> {
                         state.currentHeartRate?.let { heartRateSample ->
+                            Workouts.sample(device.macAddress.value, heartRateSample.timestamp.toEpochMilliseconds(), heartRateSample.bpm)
                             Log.i(
                                 TAG,
                                 "current heart rate changed from device ${device.macAddress.toRedactedString()}"

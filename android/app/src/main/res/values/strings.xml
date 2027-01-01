@@ -463,4 +463,15 @@
     <string name="show_close_button">Show close button</string>
     <string name="angular_velocity">Angular velocity</string>
     <string name="test_head_gestures">Test Head Gestures</string>
+    <string name="session_summary">On this screen · %1$d samples\nMin %2$d · Mean %3$d · Max %4$d bpm</string>
+    <string name="training_start">Start workout</string>
+    <string name="training_hint">Start heart rate monitoring to begin a workout</string>
+    <string name="training_summary">Workout summary · %1$d:%2$02d</string>
+    <string name="training_time">Workout · %1$d:%2$02d</string>
+    <string name="training_stats">Min %1$d · Average %2$d · Max %3$d bpm\nChart · last 60 samples</string>
+    <string name="training_zones">Time by range (bpm)\nBelow 100 · %1$d s    100–129 · %2$d s\n130–159 · %3$d s    160+ · %4$d s</string>
+    <string name="training_clear">Clear summary</string>
+    <string name="training_pause">Pause</string>
+    <string name="training_resume">Resume</string>
+    <string name="training_end">End workout</string>
 </resources>
