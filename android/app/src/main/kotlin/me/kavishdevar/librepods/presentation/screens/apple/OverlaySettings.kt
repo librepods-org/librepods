@@ -50,20 +50,12 @@ fun OverlaySettingsRoute(
         navigateBack = navigateBack,
         navigateToAppSettings = navigateToAppSettings,
         islandEnabled = uiState.settings.showIslandPopup,
-        onIslandEnabledChanged = {
-            viewModel.updateSettings {
-                it.copy(
-                    showIslandPopup = it.showIslandPopup
-                )
-            }
+        onIslandEnabledChanged = { enabled ->
+            viewModel.updateSettings { it.copy(showIslandPopup = enabled) }
         },
         proxCardEnabled = uiState.settings.showBottomSheetPopup,
-        onProxCardEnabledChanged = {
-            viewModel.updateSettings {
-                it.copy(
-                    showBottomSheetPopup = it.showBottomSheetPopup
-                )
-            }
+        onProxCardEnabledChanged = { enabled ->
+            viewModel.updateSettings { it.copy(showBottomSheetPopup = enabled) }
         }
     )
 }
