@@ -42,6 +42,39 @@ class PrivilegedService private constructor(
         return valid && bluetooth.setMetadata(address, key, value.toByteArray())
     }
 
+    private var tracker: HeadSensor? = null
+    private var routeChecked = 0L
+
+    @Synchronized
+    override fun startTracker(address: String): Boolean {
+        checkCaller()
+        if (Process.myUid() != Process.SHELL_UID || !bluetooth.isMediaActive(address)) return false
+        tracker?.close()
+        tracker = HeadSensor(address).takeIf { it.start() }
+        return tracker != null
+    }
+
+    @Synchronized
+    override fun updateTracker(address: String, pose: FloatArray): Boolean {
+        checkCaller()
+        val sensor = tracker?.takeIf { it.address == address } ?: return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - routeChecked >= 500) {
+            if (!bluetooth.isMediaActive(address)) return false
+            routeChecked = now
+        }
+        return sensor.update(pose)
+    }
+
+    @Synchronized
+    override fun stopTracker(address: String) {
+        checkCaller()
+        if (tracker?.address == address) {
+            tracker?.close()
+            tracker = null
+        }
+    }
+
     override fun destroy() {
         if (Binder.getCallingUid() != Process.SHELL_UID) checkCaller()
         exitProcess(0)

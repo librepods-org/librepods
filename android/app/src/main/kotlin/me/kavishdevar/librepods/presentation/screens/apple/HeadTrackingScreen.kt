@@ -227,6 +227,8 @@ fun HeadTrackingScreen(
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
+                SpatialTrial(viewModel.deviceAddress, headTracking, state.headTrackingState == BuddyState.ACTIVE)
+                Spacer(modifier = Modifier.height(16.dp))
                 PitchYawRatePlot(headTracking)
 
                 Spacer(modifier = Modifier.height(16.dp))

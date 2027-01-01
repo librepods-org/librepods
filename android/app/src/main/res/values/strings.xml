@@ -466,4 +466,22 @@
     <string name="show_close_button">Show close button</string>
     <string name="angular_velocity">Angular velocity</string>
     <string name="test_head_gestures">Test Head Gestures</string>
+    <string name="motion_start">Try head tracking</string>
+    <string name="motion_help">Face the screen and start tracking. It stops when you leave.</string>
+    <string name="motion_wait">Sensor started. Waiting for Android to recognize it.</string>
+    <string name="motion_ready">Tracker available. Keep your phone still in front of you.</string>
+    <string name="motion_failed">Tracking unavailable. Check the Bluetooth service and audio output.</string>
+    <string name="center_test">Compare regular and spatial audio</string>
+    <string name="center_stop">Stop signal</string>
+    <string name="center_failed">Test stopped. Check the tracker and Bluetooth output, and pause other audio.</string>
+    <string name="motion_needed">This test needs the Shizuku or ADB Bluetooth service. Head gestures work independently.</string>
+    <string name="motion_disabled">Enable spatial audio in the Bluetooth settings for your earbuds.</string>
+    <string name="motion_unseen">Check that head tracking is enabled in the Bluetooth settings for your earbuds.</string>
+    <string name="spatial_trial">Experimental spatial audio</string>
+    <string name="voice_sample">From the stone bridge you could see the river flowing slowly past the houses of the village, while a fisherman on the bank prepared his boat for the evening.</string>
+    <string name="center_hint">Listen to the same sentence twice. Turn your head right during speech and face forward in the break.</string>
+    <string name="motion_stop">Stop tracking</string>
+    <string name="center_wait">Start head tracking first.</string>
+    <string name="center_a">1 of 2 · Regular audio. Turn your head to the right.</string>
+    <string name="center_b">2 of 2 · Spatial audio. Turn your head to the right again.</string>
 </resources>

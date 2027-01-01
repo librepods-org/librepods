@@ -73,6 +73,7 @@ class AppleViewModel(
     val billingManager = BillingManager
 
     val events = device.events
+    val deviceAddress = device.macAddress.value
 
     private var attObserveJob: Job? = null
 

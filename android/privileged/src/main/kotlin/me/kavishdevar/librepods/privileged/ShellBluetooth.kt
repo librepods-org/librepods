@@ -48,6 +48,9 @@ class ShellBluetooth {
         }
     }
 
+    fun isMediaActive(address: String): Boolean =
+        adapter.getActiveDevices(android.bluetooth.BluetoothProfile.A2DP).filterNotNull().singleOrNull() == adapter.getRemoteDevice(address)
+
     fun setMetadata(address: String, key: Int, value: ByteArray): Boolean {
         val device = adapter.getRemoteDevice(address)
         if (device.bondState != BluetoothDevice.BOND_BONDED) return false

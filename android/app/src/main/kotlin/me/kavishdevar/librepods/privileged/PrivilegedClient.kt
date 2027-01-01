@@ -31,6 +31,7 @@ object PrivilegedClient : ServiceConnection {
     fun start(context: Context) {
         preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         args = Shizuku.UserServiceArgs(ComponentName(context, PrivilegedService::class.java))
+            .version(5)
             .daemon(false)
             .processNameSuffix("bluetooth")
         Shizuku.addRequestPermissionResultListener(permission)
